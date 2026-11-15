@@ -21,6 +21,10 @@ export default function Auth() {
   const location = useLocation();
   const { register, login } = useAuth();
   const [isLogin, setIsLogin] = useState(true);
+  const [validationErrors, setValidationErrors] = useState({
+    login: null,
+    register: null,
+  });
 
   // Registration form state
   const [firstName, setFirstName] = useState('');
@@ -33,28 +37,52 @@ export default function Auth() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState(null);
+  const activeForm = isLogin ? 'login' : 'register';
+
+  const setValidationError = (field, message) => {
+    setValidationErrors(previous => ({
+      ...previous,
+      [activeForm]: { field, message },
+    }));
+  };
+
+  const clearValidationError = field => {
+    setValidationErrors(previous =>
+      previous[activeForm]?.field === field
+        ? { ...previous, [activeForm]: null }
+        : previous,
+    );
+  };
+
+  const switchAuthMode = nextIsLogin => {
+    setIsLogin(nextIsLogin);
+    setValidationErrors({ login: null, register: null });
+    setError(null);
+    setSuccessMessage(null);
+  };
 
   // Handle form submission for both login and registration
   const handleSubmit = async e => {
     e.preventDefault();
     setError(null);
     setSuccessMessage(null);
+    setValidationErrors(previous => ({ ...previous, [activeForm]: null }));
     const normalizedEmail = email.trim().toLowerCase();
     // regex for email validation
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!normalizedEmail) {
-      setError('Email is required.');
+      setValidationError('email', 'Email is required.');
       return;
     }
 
     if (!emailPattern.test(normalizedEmail)) {
-      setError('Please enter a valid email address.');
+      setValidationError('email', 'Please enter a valid email address.');
       return;
     }
 
     if (!password.trim()) {
-      setError('Password is required.');
+      setValidationError('password', 'Password is required.');
       return;
     }
 
@@ -63,23 +91,32 @@ export default function Auth() {
 
     if (!isLogin) {
       if (!trimmedFirstName) {
-        setError('First name is required.');
+        setValidationError('firstName', 'First name is required.');
         return;
       }
       if (trimmedFirstName.length < 3) {
-        setError('First name must be at least 3 characters long.');
+        setValidationError(
+          'firstName',
+          'First name must be at least 3 characters long.',
+        );
         return;
       }
       if (!trimmedLastName) {
-        setError('Last name is required.');
+        setValidationError('lastName', 'Last name is required.');
         return;
       }
       if (trimmedLastName.length < 3) {
-        setError('Last name must be at least 3 characters long.');
+        setValidationError(
+          'lastName',
+          'Last name must be at least 3 characters long.',
+        );
         return;
       }
       if (password.length < 6) {
-        setError('Password must be at least 6 characters long.');
+        setValidationError(
+          'password',
+          'Password must be at least 6 characters long.',
+        );
         return;
       }
     }
@@ -119,8 +156,7 @@ export default function Auth() {
         setPassword('');
         // Automatically switch to login form after 1.5 seconds
         setTimeout(() => {
-          setIsLogin(true);
-          setSuccessMessage(null);
+          switchAuthMode(true);
         }, 1500);
       }
     } catch (err) {
@@ -255,7 +291,10 @@ export default function Auth() {
                         placeholder='First name'
                         className={styles.auth__input}
                         value={firstName}
-                        onChange={e => setFirstName(e.target.value)}
+                        onChange={e => {
+                          setFirstName(e.target.value);
+                          clearValidationError('firstName');
+                        }}
                       />
                     </div>
 
@@ -269,7 +308,10 @@ export default function Auth() {
                         placeholder='Last name'
                         className={styles.auth__input}
                         value={lastName}
-                        onChange={e => setLastName(e.target.value)}
+                        onChange={e => {
+                          setLastName(e.target.value);
+                          clearValidationError('lastName');
+                        }}
                       />
                     </div>
                   </>
@@ -285,7 +327,10 @@ export default function Auth() {
                     placeholder='Enter your email address'
                     className={styles.auth__input}
                     value={email}
-                    onChange={e => setEmail(e.target.value)}
+                    onChange={e => {
+                      setEmail(e.target.value);
+                      clearValidationError('email');
+                    }}
                   />
                 </div>
 
@@ -302,7 +347,10 @@ export default function Auth() {
                       placeholder='••••••••'
                       className={`${styles.auth__input} ${styles.auth__inputPassword}`}
                       value={password}
-                      onChange={e => setPassword(e.target.value)}
+                      onChange={e => {
+                        setPassword(e.target.value);
+                        clearValidationError('password');
+                      }}
                     />
                     <button
                       type='button'
@@ -326,6 +374,11 @@ export default function Auth() {
                   <div className={styles.auth__success}>{successMessage}</div>
                 )}
 
+                {validationErrors[activeForm] && (
+                  <div className={styles.auth__error}>
+                    {validationErrors[activeForm].message}
+                  </div>
+                )}
                 {error && <div className={styles.auth__error}>{error}</div>}
 
                 <div className={styles.auth__buttonContainer}>
@@ -364,7 +417,7 @@ export default function Auth() {
                     ? "Don't have an account?"
                     : 'Already have an account?'}
                   <button
-                    onClick={() => setIsLogin(!isLogin)}
+                    onClick={() => switchAuthMode(!isLogin)}
                     className={styles.auth__formFooterLink}
                   >
                     {isLogin ? 'Create an account' : 'Back to sign in'}
