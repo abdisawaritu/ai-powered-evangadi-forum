@@ -1,35 +1,35 @@
-
-import dotenv from 'dotenv';
+import dotenv from "dotenv";
 dotenv.config();
 
-import mysql from 'mysql2/promise';
+import mysql from "mysql2/promise";
 
 // Create a reusable MySQL connection pool
 export const db = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASS || 'root',
-  database: process.env.DB_NAME || 'evangadi_forum',
+  host: process.env.DB_HOST || "localhost",
+  user: process.env.DB_USER || "root",
+  password: process.env.DB_PASS || "root",
+  database: process.env.DB_NAME || "evangadi_forum",
+  port: 8889,
 });
 
 // Validate SQL parameters
-const ensureParams = params => {
+const ensureParams = (params) => {
   if (params === undefined || params === null) {
-    throw new Error('SQL parameters are required');
+    throw new Error("SQL parameters are required");
   }
 
   const isArray = Array.isArray(params);
-  const isObject = !isArray && typeof params === 'object';
+  const isObject = !isArray && typeof params === "object";
 
   if (!isArray && !isObject) {
-    throw new Error('SQL parameters must be an array or object');
+    throw new Error("SQL parameters must be an array or object");
   }
 };
 
 // Execute SQL queries safely using prepared statements
 export const safeExecute = async (sql, params) => {
-  if (typeof sql !== 'string' || sql.trim().length === 0) {
-    throw new Error('SQL query must be a non-empty string');
+  if (typeof sql !== "string" || sql.trim().length === 0) {
+    throw new Error("SQL query must be a non-empty string");
   }
 
   ensureParams(params);
