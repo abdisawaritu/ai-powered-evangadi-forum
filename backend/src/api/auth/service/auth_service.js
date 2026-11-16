@@ -45,7 +45,7 @@ export const registerService = async ({
   password,
 }) => {
   const normalizedEmail = normalizeEmail(email);
-  const userExists = await checkUserExists(normalizedEmail);
+  const userExists = await checkUserExists(normalizedEmail); //check whether the user exists
   if (userExists) {
     throw new BadRequestError('User already exists with this email.');
   }
