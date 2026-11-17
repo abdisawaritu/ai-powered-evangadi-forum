@@ -50,7 +50,7 @@ export const registerService = async ({
     throw new BadRequestError('User already exists with this email.');
   }
 
-  // every time we call bcrypt.genSalt, it generates a new random salt string.
+  // every time we call bcrypt.genSalt, it generates a new random salt string. A unique hash for security purposes.
   const salt = await bcrypt.genSalt(10); // generates a unique random salt each call
   const hashedPassword = await bcrypt.hash(password, salt);
   const sql =
