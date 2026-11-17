@@ -8,6 +8,7 @@ import {
   Link as LinkIcon,
   List,
   LoaderCircle,
+  CheckCircle,
 } from "lucide-react";
 
 import { questionService } from "../../services/question.service.js";
@@ -28,12 +29,10 @@ function PostQuestion() {
   const [formData, setFormData] = useState(INITIAL_FORM_DATA);
   const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCoaching, setIsCoaching] = useState(false);
-
   const [coachFeedback, setCoachFeedback] = useState(null);
+  const [publishedQuestion, setPublishedQuestion] = useState(null);
 
   // Validate one field at a time.
   function validateField(name, value) {
@@ -88,9 +87,7 @@ function PostQuestion() {
     }));
 
     setError("");
-    setSuccess("");
 
-    // Update validation while the user corrects a field.
     setFieldErrors((previousErrors) => ({
       ...previousErrors,
       [name]: validateField(name, value),
@@ -110,7 +107,6 @@ function PostQuestion() {
   // Ask AI to review the question draft.
   async function handleGetFeedback() {
     setError("");
-    setSuccess("");
 
     if (!validateForm()) {
       return;
@@ -153,7 +149,6 @@ function PostQuestion() {
     event.preventDefault();
 
     setError("");
-    setSuccess("");
 
     if (!validateForm()) {
       return;
@@ -162,18 +157,26 @@ function PostQuestion() {
     setIsSubmitting(true);
 
     try {
-      await questionService.createQuestion({
+      const result = await questionService.createQuestion({
         title: formData.title.trim(),
         content: formData.content.trim(),
       });
 
-      setSuccess("Your question has been published successfully!");
+      const responseData = result?.data ?? result;
+      const question = responseData?.question ?? responseData;
 
-      navigate("/dashboard", {
-        replace: true,
-        state: {
-          successMessage: "Your question has been published successfully!",
-        },
+      // Save the created question identifier for the View Question button.
+      const questionHash =
+        question?.hash ??
+        question?.question_hash ??
+        question?.questionHash ??
+        question?.slug ??
+        question?.id ??
+        null;
+
+      setPublishedQuestion({
+        hash: questionHash,
+        title: formData.title.trim(),
       });
     } catch (err) {
       setError(err.message || "Unable to publish your question.");
@@ -182,7 +185,87 @@ function PostQuestion() {
     }
   }
 
+  // Reset the form to ask another question.
+  function handleAskAnother() {
+    setFormData(INITIAL_FORM_DATA);
+    setFieldErrors({});
+    setError("");
+    setCoachFeedback(null);
+    setPublishedQuestion(null);
+
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
+  }
+
+  // Navigate to the published question.
+  function handleViewQuestion() {
+    if (publishedQuestion?.hash) {
+      navigate(`/questions/${publishedQuestion.hash}`);
+    } else {
+      setError(
+        "Your question was published, but the server did not return its question ID or hash.",
+      );
+    }
+  }
+
   const isBusy = isSubmitting || isCoaching;
+
+  // Show the success screen after successful publication.
+  if (publishedQuestion) {
+    return (
+      <main className={styles.page}>
+        <div className={styles.container}>
+          <section className={styles.publishedCard}>
+            <div className={styles.publishedIcon}>
+              <CheckCircle size={27} />
+            </div>
+
+            <h1>Thread published</h1>
+
+            <p>
+              Your post is indexed for keyword search and embedding-based
+              similarity. Share the link in study groups, or stay on the thread
+              to answer follow-up questions from peers.
+            </p>
+
+            {error && (
+              <div className={styles.apiError} role="alert">
+                {error}
+              </div>
+            )}
+
+            <div className={styles.publishedActions}>
+              <button
+                type="button"
+                className={styles.backButton}
+                onClick={() => navigate("/dashboard")}
+              >
+                Back to Dashboard
+              </button>
+
+              <button
+                type="button"
+                className={styles.viewButton}
+                onClick={handleViewQuestion}
+              >
+                View Question
+              </button>
+
+              <button
+                type="button"
+                className={styles.askAnotherButton}
+                onClick={handleAskAnother}
+              >
+                Ask Another
+              </button>
+            </div>
+          </section>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className={styles.page}>
@@ -392,7 +475,7 @@ function PostQuestion() {
             <span>Suggestions only. You still choose what to post.</span>
           </div>
 
-          {/* AI feedback */}
+          {/* AI feedback panel */}
           {coachFeedback && (
             <section className={styles.feedbackPanel}>
               <h3>
@@ -424,13 +507,6 @@ function PostQuestion() {
           {error && (
             <div className={styles.apiError} role="alert">
               {error}
-            </div>
-          )}
-
-          {/* Success */}
-          {success && (
-            <div className={styles.successMessage} role="status">
-              {success}
             </div>
           )}
 

@@ -303,27 +303,17 @@
   padding-left: 17px;
 }
 
-/* API feedback messages */
-
-.apiError,
-.successMessage {
-  margin-top: 15px;
-  padding: 10px 12px;
-  border-radius: 5px;
-  font-size: 11px;
-  line-height: 1.5;
-}
+/* API error messages */
 
 .apiError {
+  margin-top: 15px;
+  padding: 10px 12px;
   border: 1px solid #fecaca;
+  border-radius: 5px;
   background: #fef2f2;
   color: #b91c1c;
-}
-
-.successMessage {
-  border: 1px solid #bbf7d0;
-  background: #f0fdf4;
-  color: #15803d;
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 /* Bottom actions */
@@ -393,6 +383,100 @@
   }
 }
 
+/* Published confirmation screen */
+
+.publishedCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 218px;
+  margin-top: 25px;
+  padding: 30px 24px;
+  border: 1px solid #e5eaf0;
+  border-radius: 9px;
+  background: #ffffff;
+  text-align: center;
+}
+
+.publishedIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 13px;
+  border-radius: 50%;
+  background: #e7f8f1;
+  color: #10b981;
+}
+
+.publishedCard h1 {
+  margin: 0 0 8px;
+  color: #172033;
+  font-size: 19px;
+  font-weight: 750;
+}
+
+.publishedCard > p {
+  max-width: 440px;
+  margin: 0;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.publishedActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.backButton,
+.viewButton,
+.askAnotherButton {
+  min-height: 34px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.backButton {
+  background: transparent;
+  color: #475569;
+}
+
+.backButton:hover {
+  background: #f1f5f9;
+}
+
+.viewButton {
+  min-width: 120px;
+  background: #f97316;
+  color: #ffffff;
+}
+
+.viewButton:hover {
+  background: #ea580c;
+}
+
+.askAnotherButton {
+  min-width: 120px;
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.askAnotherButton:hover {
+  background: #cbd5e1;
+}
+
 /* Responsive layout */
 
 @media (max-width: 700px) {
@@ -410,6 +494,19 @@
 
   .form {
     padding: 18px 15px;
+  }
+}
+
+@media (max-width: 480px) {
+  .publishedActions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .backButton,
+  .viewButton,
+  .askAnotherButton {
+    width: 100%;
   }
 }
 
