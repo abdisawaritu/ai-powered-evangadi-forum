@@ -1,13 +1,23 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { Search, LogOut, Sparkles } from "lucide-react";
+import { Search, LogOut, Sparkles, PanelLeft } from "lucide-react";
 import styles from "./Navbar.module.css";
+
+/** The backend rejects semantic queries shorter than this (GET /api/questions/search). */
+const MIN_SEMANTIC_LENGTH = 5;
 
 /**
  * Top bar: page title, debounced text search → `/dashboard?q=…`, optional AI semantic search.
  * Search state is driven by the URL on the dashboard so bookmarks and refresh keep context.
  */
-export default function Navbar({ title, subtitle, user, onLogout }) {
+export default function Navbar({
+  title,
+  subtitle,
+  user,
+  onLogout,
+  onToggleSidebar,
+  sidebarExpanded = true,
+}) {
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -45,7 +55,7 @@ export default function Navbar({ title, subtitle, user, onLogout }) {
 
   const handleSemanticSearch = (e) => {
     e.preventDefault();
-    if (searchTerm.trim().length >= 3) {
+    if (searchTerm.trim().length >= MIN_SEMANTIC_LENGTH) {
       navigate(`/dashboard?semantic=${encodeURIComponent(searchTerm)}`);
     }
   };
@@ -59,11 +69,25 @@ export default function Navbar({ title, subtitle, user, onLogout }) {
 
   return (
     <header className={styles.navbar}>
-      <div className={styles.navbar__titleBlock}>
-        <h2 className={styles.navbar__pageTitle}>{title}</h2>
-        {subtitle ? (
-          <p className={styles.navbar__pageSubtitle}>{subtitle}</p>
-        ) : null}
+      <div className={styles.navbar__lead}>
+        {onToggleSidebar && (
+          <button
+            type="button"
+            className={styles.navbar__menu}
+            onClick={onToggleSidebar}
+            aria-label="Toggle sidebar"
+            aria-expanded={sidebarExpanded}
+            aria-controls="app-sidebar"
+          >
+            <PanelLeft size={20} />
+          </button>
+        )}
+        <div className={styles.navbar__titleBlock}>
+          <h2 className={styles.navbar__pageTitle}>{title}</h2>
+          {subtitle ? (
+            <p className={styles.navbar__pageSubtitle}>{subtitle}</p>
+          ) : null}
+        </div>
       </div>
 
       <form className={styles.navbar__search} onSubmit={handleSearchSubmit}>
@@ -79,7 +103,7 @@ export default function Navbar({ title, subtitle, user, onLogout }) {
           className={styles["navbar__search-input"]}
           aria-label="Search questions by keyword"
         />
-        {searchTerm.length >= 3 && (
+        {searchTerm.trim().length >= MIN_SEMANTIC_LENGTH && (
           <button
             type="button"
             onClick={handleSemanticSearch}
