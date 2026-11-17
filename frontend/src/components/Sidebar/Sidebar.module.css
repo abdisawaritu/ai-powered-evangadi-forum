@@ -16,6 +16,7 @@
     z-index: 50;
     border-right: 1px solid var(--border);
     box-shadow: 1px 0 0 rgba(15, 23, 42, 0.04);
+    transition: width var(--transition-base), transform var(--transition-base);
 }
 
 /* Element: sidebar__header (brand + divider before nav) */
@@ -241,8 +242,7 @@
     align-items: center;
     gap: 0.75rem;
     /* 3 * 0.25rem = 0.75rem */
-    margin-bottom: 1rem;
-    /* 4 * 0.25rem = 1rem */
+    margin-bottom: 0;
 }
 
 /* Element: sidebar__avatar */
@@ -315,32 +315,325 @@
     color: var(--primary);
 }
 
-/* Element: sidebar__logout */
-.sidebar__logout {
-    width: 100%;
-    padding-left: 0.5rem;
-    /* 2 * 0.25rem = 0.5rem */
-    padding-right: 0.5rem;
-    padding-top: 0.5rem;
-    padding-bottom: 0.5rem;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    /* 3 * 0.25rem = 0.75rem */
-    color: rgba(239, 68, 68, 0.8);
-    /* text-red-500/80 */
-    transition: all var(--transition-base, 200ms ease-in-out);
-    font-size: 0.75rem;
-    /* text-xs */
-    font-weight: var(--font-medium, 500);
-    background: none;
-    border: none;
-    cursor: pointer;
-    text-align: left;
+/* ---------- Collapse (desktop) and drawer (phone) ---------- */
+
+.sidebar__header {
+    position: relative;
 }
 
-/* Pseudo-class: hover state for logout button */
-.sidebar__logout:hover {
-    color: rgb(239, 68, 68);
-    /* text-red-500 */
+.sidebar__close,
+.sidebar__buttonIcon {
+    display: none;
+}
+
+/* Corner toggle: sits on the sidebar's right edge (outside the scrolling aside,
+   so it is not clipped) and follows the sidebar width. */
+.sidebar__toggle {
+    position: fixed;
+    top: 1.75rem;
+    left: calc(var(--app-sidebar-width, 15rem) - 0.875rem);
+    z-index: 55;
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    background-color: var(--surface);
+    color: var(--text-secondary);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+    transition: left var(--transition-base), color var(--transition-fast),
+        border-color var(--transition-fast);
+}
+
+.sidebar__toggle:hover {
+    color: var(--primary);
+    border-color: var(--primary);
+}
+
+.sidebar__toggle:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.sidebar__button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-sm);
+}
+
+/* Phone: off-canvas drawer, always full width with labels. */
+@media (max-width: 767px) {
+    .sidebar__toggle {
+        display: none;
+    }
+
+    .sidebar {
+        width: 17rem;
+        transform: translateX(-100%);
+        box-shadow: none;
+    }
+
+    .sidebar--open {
+        transform: translateX(0);
+        box-shadow: var(--shadow-xl);
+    }
+
+    .sidebar__close {
+        display: grid;
+        place-items: center;
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        right: var(--spacing-md);
+        width: 2rem;
+        height: 2rem;
+        border: none;
+        border-radius: var(--radius-md);
+        background: none;
+        color: var(--text-secondary);
+        cursor: pointer;
+    }
+
+    .sidebar__close:hover {
+        background-color: var(--surface-hover);
+        color: var(--text-primary);
+    }
+
+    .sidebar__close:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+    }
+}
+
+/* Desktop collapsed: icon-only rail (width comes from --app-sidebar-width). */
+@media (min-width: 768px) {
+    .sidebar--collapsed .sidebar__brandCopy,
+    .sidebar--collapsed .sidebar__navLabel,
+    .sidebar--collapsed .sidebar__label,
+    .sidebar--collapsed .sidebar__info {
+        display: none;
+    }
+
+    .sidebar--collapsed .sidebar__buttonIcon {
+        display: block;
+    }
+
+    .sidebar--collapsed .sidebar__header {
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .sidebar--collapsed .sidebar__branding {
+        justify-content: center;
+        margin: 0;
+        padding: 0;
+    }
+
+    .sidebar--collapsed .sidebar__link {
+        justify-content: center;
+        gap: 0;
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .sidebar--collapsed .sidebar__profile {
+        justify-content: center;
+    }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar,
+    .sidebar__toggle {
+        transition: none;
+    }
+}
+
+/* ---------- Reference-style shell ----------
+   Round icon chips, an inset "scoop" behind the active row, an 80px brand header
+   aligned with the navbar, and a floating edge toggle. Appended last so it wins. */
+
+.sidebar {
+    padding-top: 0;
+    padding-bottom: 0;
+    border-right: none; /* separation comes from white vs page background */
+    box-shadow: none;
+}
+
+.sidebar__header {
+    position: relative;
+    z-index: 2; /* keeps the first row's scoop fillet from painting over the seam */
+    flex-shrink: 0;
+    box-sizing: border-box;
+    height: 5rem;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--spacing-lg);
+    margin-bottom: 0;
+    background-color: var(--surface);
+}
+
+.sidebar__nav {
+    gap: 0;
+    padding-top: var(--spacing-sm);
+}
+
+.sidebar__nav-item-wrapper {
+    padding: 0;
+}
+
+.sidebar__link {
+    height: 3.125rem;
+    padding: 0 var(--spacing-md);
+    gap: 0.85rem;
+    background: none;
+    border-radius: 0;
+}
+
+.sidebar__link--inactive:hover {
+    background: none;
+    color: var(--text-primary);
+}
+
+.sidebar__iconBox {
+    width: 2.375rem;
+    height: 2.375rem;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 9999px;
+    color: var(--text-secondary);
+    transition: background-color 0.3s ease, color 0.3s ease,
+        box-shadow 0.3s ease;
+}
+
+.sidebar__icon--active,
+.sidebar__icon--inactive {
+    color: inherit;
+}
+
+.sidebar__link--inactive:hover .sidebar__iconBox {
+    color: var(--primary);
+}
+
+.sidebar__link--active {
+    color: var(--text-primary);
+    font-weight: var(--font-bold);
+    background: var(--background);
+    border-radius: 25px 0 0 25px;
+    margin-left: 0.5rem;
+    padding-left: calc(var(--spacing-md) - 0.5rem);
+}
+
+.sidebar__link--active .sidebar__iconBox {
+    color: var(--text-inverse);
+    background: linear-gradient(
+        135deg,
+        var(--primary) 0%,
+        var(--primary-hover) 65%,
+        var(--primary-dark) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 8px 22px rgba(249, 115, 22, 0.38),
+        0 2px 6px rgba(249, 115, 22, 0.22),
+        inset 0 1.5px 1.5px rgba(255, 255, 255, 0.45),
+        inset 0 -2px 4px rgba(0, 0, 0, 0.25);
+}
+
+/* Concave fillets above and below the active row (page-background coloured). */
+.sidebar__link--active::before,
+.sidebar__link--active::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    left: auto;
+    width: 24px;
+    height: 24px;
+    transform: none;
+    border-radius: 0;
+    pointer-events: none;
+}
+
+.sidebar__link--active::before {
+    top: -24px;
+    background: radial-gradient(
+        circle at 0 0,
+        transparent 24px,
+        var(--background) 24.5px
+    );
+}
+
+.sidebar__link--active::after {
+    bottom: -24px;
+    background: radial-gradient(
+        circle at 0 100%,
+        transparent 24px,
+        var(--background) 24.5px
+    );
+}
+
+.sidebar__footer {
+    padding-bottom: var(--spacing-lg);
+}
+
+/* Floating edge toggle */
+.sidebar__toggle {
+    top: 1.625rem;
+    border: 1.5px solid var(--surface-container-highest);
+    color: var(--tertiary);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.sidebar__toggle:hover {
+    color: var(--primary);
+    border-color: var(--primary);
+    box-shadow: 0 4px 14px rgba(249, 115, 22, 0.2);
+}
+
+@media (min-width: 768px) {
+    .sidebar--collapsed .sidebar__header {
+        justify-content: center;
+    }
+
+    .sidebar--collapsed .sidebar__link--active {
+        padding-right: 0.5rem; /* re-centres the chip after the 8px scoop offset */
+    }
+}
+
+/* ---------- Bottom band ----------
+   The profile row and the page footer share one height (5rem, the same as the brand header above) and their top
+   borders sit on the same line, so the bottom of the screen reads as one band.
+   Keep 5rem in sync with `.layout__footer` in Layout.module.css. */
+.sidebar__footer {
+    padding: 0; /* children set the side spacing so the profile row runs edge to edge */
+    gap: var(--spacing-md);
+}
+
+.sidebar__button {
+    width: auto;
+    margin: 0 var(--spacing-lg);
+}
+
+.sidebar__user {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: 5rem;
+    padding: 0 var(--spacing-lg);
+    border-top: 1px solid var(--border);
+}
+
+@media (min-width: 768px) {
+    .sidebar--collapsed .sidebar__button {
+        margin: 0 var(--spacing-md);
+    }
+
+    .sidebar--collapsed .sidebar__user {
+        justify-content: center;
+        padding: 0 var(--spacing-md);
+    }
 }
