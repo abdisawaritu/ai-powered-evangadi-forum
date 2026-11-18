@@ -80,3 +80,94 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
     },
   };
 };
+
+
+/**
+ * Retrieves a single question along with all of its answers.
+ *
+ * @param {string} questionHash
+ * @returns {Promise<Object>}
+ */
+
+
+export const getSingleQuestionService = async questionHash => {
+  const questionSql = `
+    SELECT 
+      q.question_id AS id,
+      q.question_hash AS questionHash,
+      q.title,
+      q.content,
+      q.created_at AS createdAt,
+      q.updated_at AS updatedAt,
+      u.user_id AS author_id,
+      u.first_name AS author_firstName,
+      u.last_name AS author_lastName,
+      COUNT(a.answer_id) AS answerCount
+    FROM questions q
+    INNER JOIN users u ON q.user_id = u.user_id
+    LEFT JOIN answers a ON q.question_id = a.question_id
+    WHERE q.question_hash = ?
+    GROUP BY q.question_id, u.user_id
+    LIMIT 1
+  `;
+
+  const questionRows = await safeExecute(questionSql, [questionHash]);
+
+  if (!questionRows || questionRows.length === 0) {
+    throw new NotFoundError('Question not found');
+  }
+
+  const qRow = questionRows[0];
+
+  const answersSql = `
+    SELECT 
+      a.answer_id AS id,
+      a.content,
+      a.created_at AS createdAt,
+      a.updated_at AS updatedAt,
+      u.user_id AS author_id,
+      u.first_name AS author_firstName,
+      u.last_name AS author_lastName
+    FROM answers a
+    INNER JOIN users u ON a.user_id = u.user_id
+    WHERE a.question_id = ?
+    ORDER BY a.created_at ASC
+    LIMIT 100
+  `;
+
+  const answerRows = await safeExecute(answersSql, [qRow.id]);
+
+  const answers = answerRows.map(ans => ({
+    id: ans.id,
+    content: ans.content,
+    createdAt: ans.createdAt,
+    updatedAt: ans.updatedAt,
+    author: {
+      id: ans.author_id,
+      firstName: ans.author_firstName,
+      lastName: ans.author_lastName,
+    },
+  }));
+
+  return {
+    question: {
+      id: qRow.id,
+      questionHash: qRow.questionHash,
+      title: qRow.title,
+      content: qRow.content,
+      answerCount: answers.length,
+      createdAt: qRow.createdAt,
+      updatedAt: qRow.updatedAt,
+      author: {
+        id: qRow.author_id,
+        firstName: qRow.author_firstName,
+        lastName: qRow.author_lastName,
+      },
+    },
+    answers,
+    answersMeta: {
+      limit: 100,
+      total: answers.length,
+    },
+  };
+};
