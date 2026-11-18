@@ -42,3 +42,34 @@ router.get(
   getSingleQuestionController,
 );
 export default router;
+
+// murad 
+
+const {
+  searchQuestionsSemanticController,
+  getSimilarQuestionsController,
+} = require('../controllers/question.controller');
+const {
+  searchQuestionsSemanticValidation,
+  getSimilarQuestionsValidation,
+} = require('../validations/question.validation');
+const { authenticateToken } = require('../middlewares/auth.middleware');
+const validate = require('../middlewares/validate.middleware');
+
+// GET /api/questions/search
+router.get(
+  '/search',
+  authenticateToken,
+  validate(searchQuestionsSemanticValidation),
+  searchQuestionsSemanticController
+);
+
+// GET /api/questions/:questionHash/similar
+router.get(
+  '/:questionHash/similar',
+  authenticateToken,
+  validate(getSimilarQuestionsValidation),
+  getSimilarQuestionsController
+);
+
+module.exports = router;

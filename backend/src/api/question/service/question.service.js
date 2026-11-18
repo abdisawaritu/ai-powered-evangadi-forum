@@ -171,3 +171,181 @@ export const getSingleQuestionService = async questionHash => {
     },
   };
 };
+
+// murad
+const { GoogleGenerativeAI, TaskType } = require('@google/generative-ai');
+// Import your DB client / ORM models (Prisma, Sequelize, Knex, or pg pool)
+// const { Question, QuestionVector, User } = require('../models'); // Adjust to your ORM
+
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+
+/**
+ * Cosine Similarity Helper
+ */
+function calculateCosineSimilarity(vecA, vecB) {
+  if (!vecA || !vecB || vecA.length !== vecB.length) return 0;
+  
+  let dotProduct = 0;
+  let normA = 0;
+  let normB = 0;
+
+  for (let i = 0; i < vecA.length; i++) {
+    dotProduct += vecA[i] * vecB[i];
+    normA += vecA[i] * vecA[i];
+    normB += vecB[i] * vecB[i];
+  }
+
+  if (normA === 0 || normB === 0) return 0;
+  return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+/**
+ * Helper: Generate embedding for search query using Gemini RETRIEVAL_QUERY
+ */
+async function getQueryEmbedding(text) {
+  const model = genAI.getGenerativeModel({ model: 'text-embedding-004' });
+  const result = await model.embedContent({
+    content: { parts: [{ text }] },
+    taskType: TaskType.RETRIEVAL_QUERY,
+  });
+
+  return result.embedding.values;
+}
+
+/**
+ * Service: Semantic Search
+ */
+async function searchQuestionsSemanticService({ query, k = 5, threshold = 0.75 }) {
+  // 1. Generate Query Vector Embedding via Gemini API
+  const queryVector = await getQueryEmbedding(query);
+
+  // 2. Fetch all active question vectors with status='ready'
+  // Example for Prisma:
+  // const dbVectors = await prisma.questionVector.findMany({ where: { status: 'ready' } });
+  // Example for Sequelize:
+  // const dbVectors = await QuestionVector.findAll({ where: { status: 'ready' } });
+  const dbVectors = await fetchReadyQuestionVectors();
+
+  // 3. Compute cosine similarity & filter by threshold
+  const scored = [];
+  for (const item of dbVectors) {
+    const vectorArray = typeof item.vector === 'string' ? JSON.parse(item.vector) : item.vector;
+    const score = calculateCosineSimilarity(queryVector, vectorArray);
+
+    if (score >= threshold) {
+      scored.push({
+        questionId: item.questionId || item.question_id,
+        score: Number(score.toFixed(6)),
+      });
+    }
+  }
+
+  // 4. Sort descending and pick top K
+  scored.sort((a, b) => b.score - a.score);
+  const topK = scored.slice(0, k);
+
+  if (topK.length === 0) return [];
+
+  // 5. Hydrate question and author details
+  return await hydrateQuestionDetails(topK);
+}
+
+/**
+ * Service: Similar Questions by Hash
+ */
+async function getSimilarQuestionsService({ questionHash, k = 5, threshold = 0.75 }) {
+  // 1. Find source question and its vector embedding
+  const source = await findSourceQuestionByHash(questionHash);
+  if (!source || !source.vector) {
+    const error = new Error('Question or embedding not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const sourceVector = typeof source.vector === 'string' ? JSON.parse(source.vector) : source.vector;
+
+  // 2. Fetch all other active question vectors (excluding source)
+  const otherVectors = await fetchReadyQuestionVectors({ excludeQuestionId: source.questionId });
+
+  // 3. Calculate similarity & filter by threshold
+  const scored = [];
+  for (const item of otherVectors) {
+    const vectorArray = typeof item.vector === 'string' ? JSON.parse(item.vector) : item.vector;
+    const score = calculateCosineSimilarity(sourceVector, vectorArray);
+
+    if (score >= threshold) {
+      scored.push({
+        questionId: item.questionId || item.question_id,
+        score: Number(score.toFixed(6)),
+      });
+    }
+  }
+
+  // 4. Sort descending & take top K
+  scored.sort((a, b) => b.score - a.score);
+  const topK = scored.slice(0, k);
+
+  if (topK.length === 0) return [];
+
+  // 5. Hydrate question and author details
+  return await hydrateQuestionDetails(topK);
+}
+
+/**
+ * Data Hydration & DB Helper Functions
+ * (Adapt to your specific ORM / Database client)
+ */
+async function fetchReadyQuestionVectors(options = {}) {
+  // Replace with your ORM call:
+  // e.g., prisma.question_vectors.findMany({ where: { status: 'ready', NOT: { question_id: options.excludeQuestionId } } })
+  /*
+  const where = { status: 'ready' };
+  if (options.excludeQuestionId) {
+    where.questionId = { [Op.ne]: options.excludeQuestionId };
+  }
+  return await QuestionVector.findAll({ where });
+  */
+}
+
+async function findSourceQuestionByHash(questionHash) {
+  // Find question and its vector by hash
+  /*
+  return await Question.findOne({
+    where: { questionHash },
+    include: [{ model: QuestionVector, where: { status: 'ready' } }]
+  });
+  */
+}
+
+async function hydrateQuestionDetails(scoredItems) {
+  const ids = scoredItems.map(item => item.questionId);
+  const scoreMap = new Map(scoredItems.map(item => [item.questionId, item.score]));
+
+  // Fetch questions matching IDs with author association
+  // e.g., Question.findAll({ where: { id: ids }, include: ['author'] })
+  const questions = await fetchQuestionsByIds(ids);
+
+  return questions
+    .map(q => ({
+      id: q.id,
+      questionHash: q.questionHash,
+      title: q.title,
+      content: q.content,
+      answerCount: q.answerCount || (q.answers ? q.answers.length : 0),
+      createdAt: q.createdAt,
+      updatedAt: q.updatedAt,
+      author: {
+        id: q.author.id,
+        firstName: q.author.firstName,
+        lastName: q.author.lastName,
+      },
+      score: scoreMap.get(q.id),
+    }))
+    .sort((a, b) => b.score - a.score);
+}
+
+module.exports = {
+  searchQuestionsSemanticService,
+  getSimilarQuestionsService,
+  calculateCosineSimilarity,
+};

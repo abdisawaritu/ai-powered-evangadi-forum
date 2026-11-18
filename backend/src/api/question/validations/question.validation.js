@@ -23,3 +23,44 @@ export const getSingleQuestionValidation = [
     .matches(/^[a-f0-9]{16}$/)
     .withMessage('questionHash must be a valid 16-character hex string'),
 ];
+
+// murad
+const Joi = require('joi');
+
+const RECOMMEND_THRESHOLD = 0.75;
+
+// GET /api/questions/search
+const searchQuestionsSemanticValidation = {
+  query: Joi.object({
+    query: Joi.string().trim().min(5).required().messages({
+      'string.empty': 'Query cannot be empty',
+      'string.min': 'Query must be at least 5 characters long',
+      'any.required': 'Query is required',
+    }),
+    k: Joi.number().integer().min(1).max(20).default(5),
+    threshold: Joi.number().min(0).max(1).default(RECOMMEND_THRESHOLD),
+  }),
+};
+
+// GET /api/questions/:questionHash/similar
+const getSimilarQuestionsValidation = {
+  params: Joi.object({
+    questionHash: Joi.string()
+      .pattern(/^[0-9a-fA-F]{16}$/)
+      .required()
+      .messages({
+        'string.pattern.base': 'questionHash must be a 16-character hexadecimal string',
+        'any.required': 'questionHash is required',
+      }),
+  }),
+  query: Joi.object({
+    k: Joi.number().integer().min(1).max(20).default(5),
+    threshold: Joi.number().min(0).max(1).default(RECOMMEND_THRESHOLD),
+  }),
+};
+
+module.exports = {
+  RECOMMEND_THRESHOLD,
+  searchQuestionsSemanticValidation,
+  getSimilarQuestionsValidation,
+};

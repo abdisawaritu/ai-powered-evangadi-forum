@@ -50,3 +50,76 @@ export const getSingleQuestionController = async (req, res, next) => {
     next(error);
   }
 };
+
+// murad
+const {
+  searchQuestionsSemanticService,
+  getSimilarQuestionsService,
+} = require('../services/question.service');
+
+const RECOMMEND_THRESHOLD = 0.75;
+
+/**
+ * Controller: GET /api/questions/search
+ */
+const searchQuestionsSemanticController = async (req, res, next) => {
+  try {
+    const query = req.query.query;
+    const k = req.query.k ? parseInt(req.query.k, 10) : 5;
+    const threshold = req.query.threshold !== undefined 
+      ? parseFloat(req.query.threshold) 
+      : RECOMMEND_THRESHOLD;
+
+    const data = await searchQuestionsSemanticService({ query, k, threshold });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Semantic search completed successfully',
+      data,
+      meta: {
+        total: data.length,
+        k,
+        threshold,
+        query,
+        questionHash: null,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller: GET /api/questions/:questionHash/similar
+ */
+const getSimilarQuestionsController = async (req, res, next) => {
+  try {
+    const { questionHash } = req.params;
+    const k = req.query.k ? parseInt(req.query.k, 10) : 5;
+    const threshold = req.query.threshold !== undefined 
+      ? parseFloat(req.query.threshold) 
+      : RECOMMEND_THRESHOLD;
+
+    const data = await getSimilarQuestionsService({ questionHash, k, threshold });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Similar questions fetched successfully',
+      data,
+      meta: {
+        total: data.length,
+        k,
+        threshold,
+        query: null,
+        questionHash,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = {
+  searchQuestionsSemanticController,
+  getSimilarQuestionsController,
+};
