@@ -28,3 +28,25 @@ export const getQuestionsController = async (req, res, next) => {
     next(error);
   }
 };
+
+
+/**
+ * Handles retrieving a single question and its answers.
+ */
+export const getSingleQuestionController = async (req, res, next) => {
+  try {
+    const { questionHash } = req.params;
+
+    const result = await getSingleQuestionService(questionHash);
+
+    res.status(StatusCodes.OK).json({
+      success: true,
+      message: 'Question fetched successfully',
+      question: result.question,
+      answers: result.answers,
+      answersMeta: result.answersMeta,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
