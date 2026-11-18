@@ -18,6 +18,46 @@
   box-shadow: var(--shadow-sm);
 }
 
+.navbar__lead {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.navbar__menu {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+/* Desktop uses the corner button on the sidebar; this one is for phones. */
+@media (min-width: 768px) {
+  .navbar__menu {
+    display: none;
+  }
+}
+
+.navbar__menu:hover {
+  background-color: var(--surface-container-low);
+  color: var(--text-primary);
+}
+
+.navbar__menu:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .navbar__titleBlock {
   flex-shrink: 1;
   min-width: 0;
@@ -208,4 +248,74 @@
 .navbar__logout:focus {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+/* ---------- Reference-style bar: 80px, hairline border, round bordered buttons ---------- */
+.navbar {
+  min-height: 5rem;
+  box-shadow: none;
+  border-bottom: 1px solid var(--border);
+}
+
+@media (min-width: 768px) {
+  .navbar {
+    padding-left: 2.5rem; /* clears the floating sidebar toggle */
+  }
+}
+
+.navbar__user {
+  border-left: none;
+  padding-left: 0;
+}
+
+.navbar__user-avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.navbar__logout {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.navbar__logout:hover {
+  color: var(--error);
+  border-color: var(--error);
+  background-color: var(--error-light);
+}
+
+/* Phone: tighter bar so the page title still fits next to the search box. */
+@media (max-width: 767px) {
+  .navbar {
+    gap: var(--spacing-md);
+    padding-left: var(--spacing-md);
+    padding-right: var(--spacing-md);
+  }
+
+  .navbar__lead {
+    flex-shrink: 0;
+    gap: var(--spacing-sm);
+  }
+
+  .navbar__titleBlock {
+    flex-shrink: 0;
+    max-width: none;
+  }
+
+  .navbar__pageTitle {
+    white-space: nowrap;
+  }
+
+  .navbar__actions,
+  .navbar__user {
+    gap: var(--spacing-sm);
+  }
 }
