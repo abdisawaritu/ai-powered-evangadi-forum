@@ -7,6 +7,8 @@ class CustomAPIError extends Error {
 }
 
 export class BadRequestError extends CustomAPIError {
+
+  // we add statuscode to the message we found from CustomAPI Error
   constructor(message) {
     super(message);
     this.statusCode = StatusCodes.BAD_REQUEST; // 400

@@ -2,7 +2,7 @@ import { StatusCodes } from 'http-status-codes';
 import { registerService, loginService } from '../service/auth_service.js';
 
 /**
- * Handles user registration requests.
+ * Handles user registration requests. JS code standard commenting
  *
  * @param {import('express').Request} req - The Express request object.
  * @param {import('express').Response} res - The Express response object.
@@ -11,6 +11,8 @@ import { registerService, loginService } from '../service/auth_service.js';
  */
 export const registerController = async (req, res, next) => {
   try {
+
+    // We grab the credentals that passed from the request body
     const { firstName, lastName, email, password } = req.body;
 
     const newUser = await registerService({
@@ -21,6 +23,7 @@ export const registerController = async (req, res, next) => {
     });
 
     res.status(StatusCodes.CREATED).json({
+      // CREATED is the name of statuscode 201
       success: true,
       message: 'User registered successfully',
       user: newUser,
