@@ -38,3 +38,6 @@ coverage/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+#robel use to test the connection
+test-gemini.mjs
