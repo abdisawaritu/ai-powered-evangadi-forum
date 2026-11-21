@@ -9,7 +9,7 @@ export const db = mysql.createPool({
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASS || "root",
   database: process.env.DB_NAME || "evangadi_forum",
-  port: 8889,
+  port: 3306,
 });
 
 // Validate SQL parameters
