@@ -1,207 +1,223 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Type } from '@google/genai';
+import { ServiceUnavailableError } from '../../../utils/errors/index.js';
 
-const getGenAIClient = () => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === "your_gemini_api_key_here") {
+const GEMINI_TEXT_MODEL =
+  process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash-lite';
+const GEMINI_TEXT_REQUEST_TIMEOUT_MS = 55_000;
+
+const DRAFT_COACH_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    tips: {
+      type: Type.ARRAY,
+      minItems: 3,
+      maxItems: 5,
+      items: { type: Type.STRING },
+    },
+  },
+  required: ['tips'],
+};
+
+const ANSWER_FIT_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    level: {
+      type: Type.STRING,
+      enum: ['strong', 'partial', 'weak'],
+    },
+    note: {
+      type: Type.STRING,
+    },
+  },
+  required: ['level', 'note'],
+};
+
+const parseJsonObject = (raw) => {
+  if (typeof raw !== 'string' || !raw.trim()) {
     return null;
   }
+
+  let text = raw.trim();
+  if (text.startsWith('```')) {
+    text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '');
+  }
+
   try {
-    return new GoogleGenAI({ apiKey });
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const getProviderErrorCode = (error) =>
+  error?.code ?? error?.error?.status ?? null;
+
+const getProviderStatus = (error) =>
+  error?.status ??
+  error?.statusCode ??
+  error?.response?.status ??
+  error?.error?.code ??
+  null;
+
+async function generateGeminiJson(prompt, responseSchema) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+    throw new ServiceUnavailableError(
+      'Gemini text generation is not configured.',
+    );
+  }
+
+  let ai;
+  try {
+    ai = new GoogleGenAI({ apiKey });
+  } catch {
+    throw new ServiceUnavailableError(
+      'Gemini text generation could not be initialized.',
+    );
+  }
+
+  const startedAt = Date.now();
+  try {
+    const response = await ai.models.generateContent({
+      model: GEMINI_TEXT_MODEL,
+      contents: prompt,
+      config: {
+        maxOutputTokens: 300,
+        responseMimeType: 'application/json',
+        responseSchema,
+        httpOptions: {
+          timeout: GEMINI_TEXT_REQUEST_TIMEOUT_MS,
+          retryOptions: { attempts: 1 },
+        },
+      },
+    });
+
+    return parseJsonObject(response?.text);
   } catch (error) {
-    console.warn("Failed to initialize GoogleGenAI client:", error.message);
-    return null;
+    const status = getProviderStatus(error);
+    const code = getProviderErrorCode(error);
+    console.error('Gemini text generation request failed:', {
+      model: GEMINI_TEXT_MODEL,
+      status,
+      code,
+      durationMs: Date.now() - startedAt,
+    });
+
+    if (
+      status === 429 ||
+      code === 'RESOURCE_EXHAUSTED' ||
+      code === 'RATE_LIMIT_EXCEEDED'
+    ) {
+      throw new ServiceUnavailableError(
+        'Gemini is rate limited or over quota. Please try again later.',
+      );
+    }
+
+    throw new ServiceUnavailableError(
+      'Gemini text generation is temporarily unavailable. Please try again later.',
+    );
   }
-};
+}
 
 /**
- * Clean and parse JSON response from Gemini model output.
+ * Generates and validates genuine Gemini suggestions for a question draft.
+ * The optional generator makes response validation testable without a provider call.
  */
-const parseGeminiJson = (text, fallback) => {
-  try {
-    const cleaned = text
-      .replace(/```json/gi, "")
-      .replace(/```/g, "")
-      .trim();
-    return JSON.parse(cleaned);
-  } catch (err) {
-    return fallback;
-  }
-};
+export const generateQuestionDraftCoachService = async (
+  { title, content },
+  generateJson = generateGeminiJson,
+) => {
+  const prompt = `You help learners write clearer technical forum posts.
 
-/**
- * Heuristic fallback for question draft coaching.
- */
-const fallbackQuestionTips = (title = "", content = "") => {
-  const tips = [];
-  const combined = `${title} ${content}`.toLowerCase();
+Question TITLE:
+${title}
 
-  if (!content.includes("```")) {
-    tips.push(
-      "Consider adding a fenced code snippet (using ```) showing minimal reproducible code.",
-    );
-  }
-  if (
-    !combined.includes("error") &&
-    !combined.includes("exception") &&
-    !combined.includes("fail")
-  ) {
-    tips.push(
-      "Include the exact error message or terminal stack trace if applicable.",
-    );
-  }
-  if (!combined.includes("expected") && !combined.includes("tried")) {
-    tips.push(
-      "Specify what you expected to happen versus what actually happened, and what solutions you tried.",
-    );
-  }
-  if (title.length < 15) {
-    tips.push(
-      "Make the title more descriptive by including the technology and specific issue.",
-    );
-  }
-  if (tips.length === 0) {
-    tips.push(
-      "Your question looks clear and well-structured! Ensure code snippets are clean before publishing.",
-    );
-  }
-  return tips;
-};
-
-/**
- * Generates coaching tips for question drafts.
- */
-export const generateQuestionDraftCoachService = async ({
-  title = "",
-  content,
-}) => {
-  const ai = getGenAIClient();
-  const textModel = process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash-lite";
-
-  if (!ai) {
-    return {
-      tips: fallbackQuestionTips(title, content),
-    };
-  }
-
-  const prompt = `You are an expert programming forum coach for learners and developers.
-Review the following forum question draft. Provide 2-4 concise, highly practical, constructive tips to help the author improve clarity, reproducibility, and get faster answers.
-
-Title: ${title || "(No title provided)"}
-Content:
+Question BODY (markdown allowed):
 ${content}
 
-Respond strictly with valid JSON without markdown wrapping:
-{
-  "tips": ["tip 1", "tip 2", "tip 3"]
-}`;
+Return JSON with a "tips" array containing 3 to 5 short, constructive suggestions.
+Focus on missing context, reproducibility, expected versus actual behavior, and a clear title.
+Do not grade homework or claim that the question is correct.`;
 
+  let result;
   try {
-    const response = await ai.models.generateContent({
-      model: textModel,
-      contents: prompt,
-    });
-
-    const responseText = response.text || "";
-    const parsed = parseGeminiJson(responseText, null);
-    if (parsed && Array.isArray(parsed.tips) && parsed.tips.length > 0) {
-      return { tips: parsed.tips };
-    }
-    return { tips: fallbackQuestionTips(title, content) };
+    result = await generateJson(prompt, DRAFT_COACH_RESPONSE_SCHEMA);
   } catch (error) {
-    console.warn("Gemini generateContent error in draft coach:", error.message);
-    return { tips: fallbackQuestionTips(title, content) };
+    if (error instanceof ServiceUnavailableError) {
+      throw error;
+    }
+    throw new ServiceUnavailableError(
+      'Gemini text generation is temporarily unavailable. Please try again later.',
+    );
   }
+
+  const parsed = typeof result === 'string' ? parseJsonObject(result) : result;
+  if (
+    !Array.isArray(parsed?.tips) ||
+    parsed.tips.length < 3 ||
+    parsed.tips.length > 5 ||
+    !parsed.tips.every(
+      (tip) =>
+        typeof tip === 'string' &&
+        tip.trim().length > 0 &&
+        tip.trim().length < 120,
+    )
+  ) {
+    throw new ServiceUnavailableError(
+      'Gemini returned invalid draft suggestions. Please try again later.',
+    );
+  }
+
+  return { tips: parsed.tips.map((tip) => tip.trim()) };
 };
 
 /**
- * Heuristic fallback for answer fit evaluation.
+ * Evaluates and validates a genuine Gemini answer-fit response.
+ * The optional generator makes response validation testable without a provider call.
  */
-const fallbackAnswerFit = (
-  questionTitle = "",
-  questionContent = "",
-  answerText = "",
+export const assessAnswerAgainstQuestionService = async (
+  { questionTitle, questionContent, answerText },
+  generateJson = generateGeminiJson,
 ) => {
-  const qWords =
-    `${questionTitle} ${questionContent}`
-      .toLowerCase()
-      .match(/\b[a-z]{3,}\b/g) || [];
-  const aWords = answerText.toLowerCase().match(/\b[a-z]{3,}\b/g) || [];
+  const prompt = `Evaluate whether the ANSWER DRAFT addresses the QUESTION, focusing on relevance and completeness rather than factual grading.
 
-  const commonWords = qWords.filter((w) => aWords.includes(w));
-  const uniqueCommon = new Set(commonWords);
+QUESTION TITLE:
+${questionTitle}
 
-  if (uniqueCommon.size >= 5 && answerText.length >= 80) {
-    return {
-      level: "strong",
-      note: "Your answer directly addresses the terminology and concepts mentioned in the question.",
-    };
-  } else if (uniqueCommon.size >= 2 || answerText.length >= 40) {
-    return {
-      level: "partial",
-      note: "Your answer is somewhat relevant. Consider adding concrete steps or code examples to make it stronger.",
-    };
-  } else {
-    return {
-      level: "weak",
-      note: "The draft answer appears vague or doesn’t clearly reference the problem described in the question.",
-    };
-  }
-};
-
-/**
- * Assesses how well an answer addresses a question.
- */
-export const assessAnswerAgainstQuestionService = async ({
-  questionTitle,
-  questionContent,
-  answerText,
-}) => {
-  const ai = getGenAIClient();
-  const textModel = process.env.GEMINI_TEXT_MODEL || "gemini-2.5-flash-lite";
-
-  if (!ai) {
-    return fallbackAnswerFit(questionTitle, questionContent, answerText);
-  }
-
-  const prompt = `You are a technical forum evaluator.
-Evaluate how well the following draft answer addresses the user's question.
-Determine the fit level as exactly one of: "strong", "partial", or "weak".
-Provide a helpful, encouraging 1-2 sentence note explaining the score.
-
-Question Title: ${questionTitle}
-Question Content:
+QUESTION BODY:
 ${questionContent}
 
-Draft Answer:
+ANSWER DRAFT:
 ${answerText}
 
-Respond strictly with valid JSON without markdown wrapping:
-{
-  "level": "strong" | "partial" | "weak",
-  "note": "explanation note"
-}`;
+Return JSON with "level" set to "strong", "partial", or "weak", and a short plain-language "note" under 200 characters.`;
 
+  let result;
   try {
-    const response = await ai.models.generateContent({
-      model: textModel,
-      contents: prompt,
-    });
-
-    const responseText = response.text || "";
-    const parsed = parseGeminiJson(responseText, null);
-    if (
-      parsed &&
-      ["strong", "partial", "weak"].includes(parsed.level) &&
-      parsed.note
-    ) {
-      return {
-        level: parsed.level,
-        note: parsed.note,
-      };
-    }
-    return fallbackAnswerFit(questionTitle, questionContent, answerText);
+    result = await generateJson(prompt, ANSWER_FIT_RESPONSE_SCHEMA);
   } catch (error) {
-    console.warn("Gemini generateContent error in answer fit:", error.message);
-    return fallbackAnswerFit(questionTitle, questionContent, answerText);
+    if (error instanceof ServiceUnavailableError) {
+      throw error;
+    }
+    throw new ServiceUnavailableError(
+      'Gemini text generation is temporarily unavailable. Please try again later.',
+    );
   }
+
+  const parsed = typeof result === 'string' ? parseJsonObject(result) : result;
+  if (
+    !['strong', 'partial', 'weak'].includes(parsed?.level) ||
+    typeof parsed.note !== 'string' ||
+    !parsed.note.trim() ||
+    parsed.note.trim().length >= 200
+  ) {
+    throw new ServiceUnavailableError(
+      'Gemini returned an invalid answer-fit evaluation. Please try again later.',
+    );
+  }
+
+  return { level: parsed.level, note: parsed.note.trim() };
 };

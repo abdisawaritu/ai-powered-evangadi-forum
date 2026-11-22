@@ -1,5 +1,5 @@
 import { body, param, query } from 'express-validator';
-import { validationErrorHandler } from '../../../../middleware/validation-handler.js';
+import { validationErrorHandler } from '../../../middleware/validation-handler.js';
 
 export const createAnswerValidation = [
     body('questionId')
@@ -34,8 +34,23 @@ export const getAnswersValidation = [
 ];
 
 export const updateAnswerValidation = [
-  param('answerId').notEmpty().withMessage('Answer ID is required'),
-  body('content').notEmpty().withMessage('Answer content cannot be empty for update.')
+  param('answerId')
+    .notEmpty()
+    .withMessage('Answer ID is required')
+    .isInt({ min: 1 })
+    .withMessage('Answer ID must be a positive integer')
+    .toInt(),
+  body('content')
+    .isString()
+    .withMessage('Answer content must be a string')
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage('Answer content cannot be empty')
+    .bail()
+    .isLength({ min: 20 })
+    .withMessage('Answer content must be at least 20 characters'),
+  validationErrorHandler,
 ];
 
 

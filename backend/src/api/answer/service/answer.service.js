@@ -1,5 +1,32 @@
-import { safeExecute } from "../../../../db/config";
-import { BadRequestError, NotFoundError } from "../../../utils/errors";
+import { safeExecute } from "../../../../db/config.js";
+import {
+  BadRequestError,
+  NotFoundError,
+} from "../../../utils/errors/index.js";
+
+const mapAnswer = (row) => ({
+  id: row.id,
+  questionId: row.questionId,
+  content: row.content,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  author: {
+    id: row.userId,
+    firstName: row.firstName,
+    lastName: row.lastName,
+  },
+});
+
+const getQuestionOwner = async (questionId) => {
+  const rows = await safeExecute(
+    "SELECT question_id, user_id FROM questions WHERE question_id = ? LIMIT 1",
+    [questionId],
+  );
+  if (rows.length === 0) {
+    throw new NotFoundError("Question not found");
+  }
+  return rows[0];
+};
 
 
 /**
@@ -14,7 +41,7 @@ import { BadRequestError, NotFoundError } from "../../../utils/errors";
  */
 export const createAnswerService = async ({ questionId, userId, content }) => {
     const question = await getQuestionOwner(questionId);
-    if (question.user_id === userId) {
+    if (Number(question.user_id) === Number(userId)) {
         throw new BadRequestError('You cannot answer your own question');
     }
 
@@ -61,7 +88,7 @@ export const deleteAnswerService = async (answerId, userID) => {
   const answer = rows[0];
 
   // 2. Verify authorization
-  if (answer.user_id !== userID) {
+  if (Number(answer.user_id) !== Number(userID)) {
     throw new BadRequestError("You are not authorized to delete this answer.");
   }
 
@@ -81,17 +108,29 @@ export const deleteAnswerService = async (answerId, userID) => {
  * @param {number|string} questionId - The ID of the question whose answers are being fetched.
  */
 
-export const getAnswersService = async (questionId) => {
+export const getAnswersService = async ({ questionId, sortBy }) => {
   // 1. Verify that the question exists first
   await getQuestionOwner(questionId);
 
   // 2. Fetch all answers for this question
-  const answers = await safeExecute(
-    `SELECT answer_id, question_id, user_id, content, created_at FROM answers WHERE question_id = ?`,
-    [questionId]
-  );
+  const sql = `
+    SELECT
+      a.answer_id AS id,
+      a.question_id AS questionId,
+      a.content,
+      a.created_at AS createdAt,
+      a.updated_at AS updatedAt,
+      u.user_id AS userId,
+      u.first_name AS firstName,
+      u.last_name AS lastName
+    FROM answers a
+    JOIN users u ON u.user_id = a.user_id
+    WHERE a.question_id = ?
+    ORDER BY ${getAnswersSortSql(sortBy)}
+  `;
+  const rows = await safeExecute(sql, [questionId]);
 
-  return answers;
+  return rows.map(mapAnswer);
 };
 
 
@@ -103,16 +142,28 @@ export const getAnswersService = async (questionId) => {
  */
 
 export const getSingleAnswerService = async (answerId) =>{
-    const rows = await safeExecute(
-    `SELECT answer_id, question_id, user_id, content, created_at FROM answers WHERE answer_id = ? LIMIT 1`,
-    [answerId]
-  );
+  const sql = `
+    SELECT
+      a.answer_id AS id,
+      a.question_id AS questionId,
+      a.content,
+      a.created_at AS createdAt,
+      a.updated_at AS updatedAt,
+      u.user_id AS userId,
+      u.first_name AS firstName,
+      u.last_name AS lastName
+    FROM answers a
+    JOIN users u ON u.user_id = a.user_id
+    WHERE a.answer_id = ?
+    LIMIT 1
+  `;
+  const rows = await safeExecute(sql, [answerId]);
 
   if (rows.length === 0) {
     throw new NotFoundError("Answer not found.");
   }
 
-  return rows[0];
+  return mapAnswer(rows[0]);
 }
 
 // updating an existing answer
@@ -137,7 +188,7 @@ export const updateAnswerService = async (answerId, userId, updateData) => {
   const answer = rows[0];
 
   // 2. Verify authorization (user must own the answer)
-  if (answer.user_id !== userId) {
+  if (Number(answer.user_id) !== Number(userId)) {
     throw new BadRequestError("You are not authorized to update this answer.");
   }
 

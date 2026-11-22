@@ -78,7 +78,7 @@ function QuestionCard({ question, isMine }) {
   return (
     <li>
       <Link
-        to={`/questions/${question.questionHash}`}
+        to={`/question/${encodeURIComponent(question.questionHash)}`}
         className={`${styles.card} ${isMine ? styles["card--mine"] : ""}`}
       >
         <span

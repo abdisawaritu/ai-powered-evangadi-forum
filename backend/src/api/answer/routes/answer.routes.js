@@ -11,7 +11,7 @@ import {
     createAnswerValidation,
     getAnswersValidation,
     updateAnswerValidation
-} from '../validations/answer.validation.js';
+} from '../validations/answer.validations.js';
 import { authenticateUser } from '../../../middleware/authentication.js';
 
 const router = express.Router();
@@ -54,5 +54,5 @@ router.patch('/:answerId', authenticateUser, updateAnswerValidation, updateAnswe
 
 router.delete('/:answerId', authenticateUser, answerIdValidation, deleteAnswerController);
 
-
+export default router;
 

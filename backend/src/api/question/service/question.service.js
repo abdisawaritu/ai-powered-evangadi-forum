@@ -1,69 +1,123 @@
 import crypto from 'crypto';
-import { safeExecute } from '../../../../db/config.js';
-import { NotFoundError } from '../../../utils/errors/index.js';
+import { db, safeExecute } from '../../../../db/config.js';
 import {
-  generateTextEmbedding,
+  BadRequestError,
+  NotFoundError,
+  ServiceUnavailableError,
+} from '../../../utils/errors/index.js';
+import {
   cosineSimilarity,
-  generateFallbackEmbedding,
+  generateRequiredTextEmbedding,
+  isValidEmbedding,
+  normalizeQuestionText,
+  normalizeVectorSearchOptions,
+  parseStoredEmbedding,
 } from './vector.service.js';
 
 export {
-  generateTextEmbedding,
   cosineSimilarity,
-  generateFallbackEmbedding,
+  generateRequiredTextEmbedding,
+  isValidEmbedding,
+  normalizeQuestionText,
+  normalizeVectorSearchOptions,
+  parseStoredEmbedding,
 };
 
 /**
  * Creates a new question and automatically generates its vector embedding.
  */
-export const createQuestionWithVectorService = async ({
-  title,
-  content,
-  userId,
-}) => {
+export const createQuestionWithVectorService = async (
+  {
+    title,
+    content,
+    userId,
+  },
+  embeddingGenerator = generateRequiredTextEmbedding,
+) => {
   const questionHash = crypto.randomBytes(8).toString('hex');
+  const sourceText = normalizeQuestionText({ title, content });
 
   const insertQuestionSql = `
     INSERT INTO questions (question_hash, user_id, title, content)
     VALUES (?, ?, ?, ?)
   `;
-  const result = await safeExecute(insertQuestionSql, [
-    questionHash,
-    userId,
-    title,
-    content,
-  ]);
-  const questionId = result.insertId;
-
-  // Generate vector embedding for title
-  const sourceText = title;
-  const { vector, status } = await generateTextEmbedding(
-    sourceText,
-    'RETRIEVAL_DOCUMENT'
-  );
-
   const insertVectorSql = `
     INSERT INTO question_vectors (question_id, source_text, embedding, status)
     VALUES (?, ?, ?, ?)
   `;
+
+  let embedding;
   try {
-    await safeExecute(insertVectorSql, [
-      questionId,
+    const result = await embeddingGenerator(
       sourceText,
-      JSON.stringify(vector),
-      status,
-    ]);
-  } catch (err) {
-    console.warn('Failed to insert question vector:', err.message);
+      'RETRIEVAL_DOCUMENT',
+    );
+    if (result?.status !== 'ready' || !isValidEmbedding(result.vector)) {
+      throw new Error('Gemini returned an invalid question embedding');
+    }
+    embedding = result.vector;
+  } catch (error) {
+    console.error('Failed to generate question embedding:', error.message);
+    throw new ServiceUnavailableError(
+      'Question embedding is unavailable; the question was not created.',
+    );
   }
 
-  return {
-    id: questionId,
-    questionHash,
-    title,
-    content,
-    userId,
-  };
+  const connection = await db.getConnection();
+  let transactionStarted = false;
+  let connectionUsable = true;
+
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    const [questionResult] = await connection.execute(insertQuestionSql, [
+      questionHash,
+      userId,
+      title,
+      content,
+    ]);
+    const questionId = questionResult.insertId;
+
+    await connection.execute(insertVectorSql, [
+      questionId,
+      sourceText,
+      JSON.stringify(embedding),
+      'ready',
+    ]);
+
+    await connection.commit();
+    transactionStarted = false;
+
+    return {
+      id: questionId,
+      questionHash,
+      title,
+      content,
+      userId,
+    };
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        connectionUsable = false;
+        connection.destroy();
+        throw new AggregateError(
+          [error, rollbackError],
+          'Question creation failed and its transaction could not be rolled back.',
+        );
+      }
+    }
+    if (error?.code === 'ER_NO_REFERENCED_ROW_2') {
+      throw new BadRequestError('User does not exist.');
+    }
+    throw error;
+  } finally {
+    if (connectionUsable) {
+      connection.release();
+    }
+  }
 };
 
 /**
@@ -223,32 +277,43 @@ export const getSingleQuestionService = async questionHash => {
  */
 export const searchQuestionsSemanticService = async ({
   query,
-  k = 5,
-  threshold = 0.75,
+  k,
+  threshold,
 }) => {
-  const numK = Math.max(1, Math.min(20, parseInt(k, 10) || 5));
-  const minThreshold = parseFloat(threshold) || 0.75;
-
-  const { vector: queryVector } = await generateTextEmbedding(
-    query,
-    'RETRIEVAL_QUERY'
+  const options = normalizeVectorSearchOptions({ k, threshold });
+  const queryText = query
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const { vector: queryVector } = await generateRequiredTextEmbedding(
+    queryText,
+    'RETRIEVAL_QUERY',
   );
 
   const vectorsSql = `
-    SELECT vector_id, question_id, embedding
-    FROM question_vectors
-    WHERE status = 'ready'
+    SELECT qv.question_id, qv.embedding, qv.source_text, q.title, q.content
+    FROM question_vectors qv
+    JOIN questions q ON q.question_id = qv.question_id
+    WHERE qv.status = 'ready'
   `;
   const vectorRows = await safeExecute(vectorsSql, []);
 
   const scored = [];
   for (const row of vectorRows) {
-    const rawEmb =
-      typeof row.embedding === 'string'
-        ? JSON.parse(row.embedding)
-        : row.embedding;
-    const score = cosineSimilarity(queryVector, rawEmb);
-    if (score >= minThreshold) {
+    const storedVector = parseStoredEmbedding(row.embedding);
+    const expectedSourceText = normalizeQuestionText({
+      title: row.title,
+      content: row.content,
+    });
+    if (!storedVector || row.source_text !== expectedSourceText) {
+      console.warn(
+        `Skipping question ${row.question_id}: invalid or stale stored embedding`,
+      );
+      continue;
+    }
+    const score = cosineSimilarity(queryVector, storedVector);
+    if (score >= options.threshold) {
       scored.push({
         questionId: row.question_id,
         score,
@@ -257,15 +322,14 @@ export const searchQuestionsSemanticService = async ({
   }
 
   scored.sort((a, b) => b.score - a.score);
-  const topHits = scored.slice(0, numK);
+  const topHits = scored.slice(0, options.k);
 
   if (topHits.length === 0) {
     return {
       data: [],
       meta: {
         total: 0,
-        k: numK,
-        threshold: minThreshold,
+        ...options,
         query,
         questionHash: null,
       },
@@ -286,12 +350,12 @@ export const searchQuestionsSemanticService = async ({
       u.user_id AS author_id,
       u.first_name AS author_firstName,
       u.last_name AS author_lastName,
-      COUNT(a.answer_id) AS answerCount
+      COUNT(DISTINCT a.answer_id) AS answerCount
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
     LEFT JOIN answers a ON q.question_id = a.question_id
     WHERE q.question_id IN (${placeholders})
-    GROUP BY q.question_id
+    GROUP BY q.question_id, u.user_id
   `;
 
   const detailRows = await safeExecute(detailsSql, questionIds);
@@ -326,8 +390,7 @@ export const searchQuestionsSemanticService = async ({
     data,
     meta: {
       total: data.length,
-      k: numK,
-      threshold: minThreshold,
+      ...options,
       query,
       questionHash: null,
     },
@@ -339,15 +402,20 @@ export const searchQuestionsSemanticService = async ({
  */
 export const getSimilarQuestionsService = async ({
   questionHash,
-  k = 5,
-  threshold = 0.75,
+  k,
+  threshold,
 }) => {
-  const numK = Math.max(1, Math.min(20, parseInt(k, 10) || 5));
-  const minThreshold = parseFloat(threshold) || 0.75;
+  const options = normalizeVectorSearchOptions({ k, threshold });
 
   // Find source question
   const sourceSql = `
-    SELECT q.question_id, qv.embedding
+    SELECT
+      q.question_id,
+      q.title,
+      q.content,
+      qv.embedding,
+      qv.status,
+      qv.source_text
     FROM questions q
     LEFT JOIN question_vectors qv ON q.question_id = qv.question_id
     WHERE q.question_hash = ?
@@ -359,41 +427,51 @@ export const getSimilarQuestionsService = async ({
   }
 
   const sourceQuestionId = sourceRows[0].question_id;
-  const sourceRawEmb = sourceRows[0].embedding;
-  if (!sourceRawEmb) {
+  const sourceVector =
+    sourceRows[0].status === 'ready' &&
+    sourceRows[0].source_text ===
+      normalizeQuestionText({
+        title: sourceRows[0].title,
+        content: sourceRows[0].content,
+      })
+      ? parseStoredEmbedding(sourceRows[0].embedding)
+      : null;
+  if (!sourceVector) {
     return {
       data: [],
       meta: {
         total: 0,
-        k: numK,
-        threshold: minThreshold,
+        ...options,
         query: null,
         questionHash,
       },
     };
   }
 
-  const sourceVector =
-    typeof sourceRawEmb === 'string'
-      ? JSON.parse(sourceRawEmb)
-      : sourceRawEmb;
-
   // Retrieve other ready vectors
   const otherVectorsSql = `
-    SELECT question_id, embedding
-    FROM question_vectors
-    WHERE status = 'ready' AND question_id != ?
+    SELECT qv.question_id, qv.embedding, qv.source_text, q.title, q.content
+    FROM question_vectors qv
+    JOIN questions q ON q.question_id = qv.question_id
+    WHERE qv.status = 'ready' AND qv.question_id != ?
   `;
   const otherRows = await safeExecute(otherVectorsSql, [sourceQuestionId]);
 
   const scored = [];
   for (const row of otherRows) {
-    const rawEmb =
-      typeof row.embedding === 'string'
-        ? JSON.parse(row.embedding)
-        : row.embedding;
-    const score = cosineSimilarity(sourceVector, rawEmb);
-    if (score >= minThreshold) {
+    const storedVector = parseStoredEmbedding(row.embedding);
+    const expectedSourceText = normalizeQuestionText({
+      title: row.title,
+      content: row.content,
+    });
+    if (!storedVector || row.source_text !== expectedSourceText) {
+      console.warn(
+        `Skipping question ${row.question_id}: invalid or stale stored embedding`,
+      );
+      continue;
+    }
+    const score = cosineSimilarity(sourceVector, storedVector);
+    if (score >= options.threshold) {
       scored.push({
         questionId: row.question_id,
         score,
@@ -402,15 +480,14 @@ export const getSimilarQuestionsService = async ({
   }
 
   scored.sort((a, b) => b.score - a.score);
-  const topHits = scored.slice(0, numK);
+  const topHits = scored.slice(0, options.k);
 
   if (topHits.length === 0) {
     return {
       data: [],
       meta: {
         total: 0,
-        k: numK,
-        threshold: minThreshold,
+        ...options,
         query: null,
         questionHash,
       },
@@ -431,12 +508,12 @@ export const getSimilarQuestionsService = async ({
       u.user_id AS author_id,
       u.first_name AS author_firstName,
       u.last_name AS author_lastName,
-      COUNT(a.answer_id) AS answerCount
+      COUNT(DISTINCT a.answer_id) AS answerCount
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
     LEFT JOIN answers a ON q.question_id = a.question_id
     WHERE q.question_id IN (${placeholders})
-    GROUP BY q.question_id
+    GROUP BY q.question_id, u.user_id
   `;
 
   const detailRows = await safeExecute(detailsSql, questionIds);
@@ -471,8 +548,7 @@ export const getSimilarQuestionsService = async ({
     data,
     meta: {
       total: data.length,
-      k: numK,
-      threshold: minThreshold,
+      ...options,
       query: null,
       questionHash,
     },

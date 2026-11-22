@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Sparkles,
@@ -6,7 +6,8 @@ import {
   Bold,
   Italic,
   Link as LinkIcon,
-  List,
+  Code2,
+  Check,
   LoaderCircle,
   CheckCircle,
 } from "lucide-react";
@@ -23,6 +24,15 @@ const MIN_TITLE_LENGTH = 5;
 const MAX_TITLE_LENGTH = 255;
 const MIN_CONTENT_LENGTH = 10;
 
+function getErrorMessage(error, fallback) {
+  return (
+    error?.response?.data?.msg ||
+    error?.response?.data?.message ||
+    error?.message ||
+    fallback
+  );
+}
+
 function PostQuestion() {
   const navigate = useNavigate();
 
@@ -31,8 +41,12 @@ function PostQuestion() {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCoaching, setIsCoaching] = useState(false);
-  const [coachFeedback, setCoachFeedback] = useState(null);
+  const [coachState, setCoachState] = useState(null);
   const [publishedQuestion, setPublishedQuestion] = useState(null);
+  const titleRef = useRef(null);
+  const contentRef = useRef(null);
+  const submitLockRef = useRef(false);
+  const coachRequestIdRef = useRef(0);
 
   // Validate one field at a time.
   function validateField(name, value) {
@@ -73,8 +87,7 @@ function PostQuestion() {
     };
 
     setFieldErrors(errors);
-
-    return !errors.title && !errors.content;
+    return errors;
   }
 
   // Update input values.
@@ -85,7 +98,9 @@ function PostQuestion() {
       ...previousData,
       [name]: value,
     }));
-
+    coachRequestIdRef.current += 1;
+    setIsCoaching(false);
+    setCoachState(null);
     setError("");
 
     setFieldErrors((previousErrors) => ({
@@ -104,44 +119,116 @@ function PostQuestion() {
     }));
   }
 
+  function focusFirstInvalidField(errors) {
+    if (errors.title) {
+      titleRef.current?.focus();
+    } else if (errors.content) {
+      contentRef.current?.focus();
+    }
+  }
+
+  function insertMarkdown(prefix, suffix = prefix) {
+    const editor = contentRef.current;
+    if (!editor || isSubmitting || isCoaching) return;
+
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    const selectedText = formData.content.slice(start, end);
+    const insertion = selectedText
+      ? `${prefix}${selectedText}${suffix}`
+      : `${prefix}${suffix}`;
+    const nextContent =
+      formData.content.slice(0, start) + insertion + formData.content.slice(end);
+
+    handleChange({
+      target: {
+        name: "content",
+        value: nextContent,
+      },
+    });
+    requestAnimationFrame(() => {
+      editor.focus();
+      const selectionStart = start + prefix.length;
+      const selectionEnd = selectedText
+        ? selectionStart + selectedText.length
+        : selectionStart;
+      editor.setSelectionRange(selectionStart, selectionEnd);
+    });
+  }
+
   // Ask AI to review the question draft.
   async function handleGetFeedback() {
     setError("");
-
-    if (!validateForm()) {
+    const errors = validateForm();
+    if (errors.title || errors.content) {
+      focusFirstInvalidField(errors);
       return;
     }
 
+    const requestId = coachRequestIdRef.current + 1;
+    coachRequestIdRef.current = requestId;
     setIsCoaching(true);
-    setCoachFeedback(null);
+    setCoachState({ status: "loading" });
 
     try {
       const result = await questionService.generateQuestionDraftCoach({
         title: formData.title.trim(),
         content: formData.content.trim(),
       });
+      if (coachRequestIdRef.current !== requestId) return;
 
-      const feedbackData = result?.data ?? result;
+      const tips = result?.tips;
+      if (
+        !Array.isArray(tips) ||
+        tips.length < 3 ||
+        tips.length > 5 ||
+        !tips.every(
+          (tip) => typeof tip === "string" && tip.trim().length > 0,
+        )
+      ) {
+        throw new Error(
+          "Draft Coach returned an unexpected response. No changes were made to your draft.",
+        );
+      }
 
-      const tips = Array.isArray(feedbackData?.tips)
-        ? feedbackData.tips
-        : Array.isArray(feedbackData?.suggestions)
-          ? feedbackData.suggestions
-          : [];
-
-      setCoachFeedback({
-        feedback:
-          feedbackData?.feedback ||
-          feedbackData?.message ||
-          feedbackData?.summary ||
-          "Here is some feedback to help improve your question.",
-        tips,
+      setCoachState({
+        status: "success",
+        tips: tips.map((tip) => tip.trim()),
+        appliedTips: [],
       });
-    } catch (err) {
-      setError(err.message || "Unable to get AI feedback.");
+    } catch (coachError) {
+      if (coachRequestIdRef.current !== requestId) return;
+
+      const serverMessage = getErrorMessage(
+        coachError,
+        "Please try again later.",
+      );
+      const message =
+        coachError?.response?.status === 503
+          ? `AI Draft Coach is unavailable right now. ${serverMessage} Your draft is unchanged, and you can still post it.`
+          : `${serverMessage} Your draft is unchanged.`;
+
+      setCoachState({ status: "error", message });
     } finally {
-      setIsCoaching(false);
+      if (coachRequestIdRef.current === requestId) {
+        setIsCoaching(false);
+      }
     }
+  }
+
+  function toggleTipApplied(tipIndex) {
+    setCoachState((currentState) => {
+      if (currentState?.status !== "success") return currentState;
+
+      const appliedTips = new Set(currentState.appliedTips);
+      if (appliedTips.has(tipIndex)) {
+        appliedTips.delete(tipIndex);
+      } else {
+        appliedTips.add(tipIndex);
+      }
+
+      return { ...currentState, appliedTips: [...appliedTips] };
+    });
   }
 
   // Submit question.
@@ -149,11 +236,14 @@ function PostQuestion() {
     event.preventDefault();
 
     setError("");
-
-    if (!validateForm()) {
+    const errors = validateForm();
+    if (errors.title || errors.content) {
+      focusFirstInvalidField(errors);
       return;
     }
+    if (submitLockRef.current) return;
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -165,14 +255,7 @@ function PostQuestion() {
       const responseData = result?.data ?? result;
       const question = responseData?.question ?? responseData;
 
-      // Save the created question identifier for the View Question button.
-      const questionHash =
-        question?.hash ??
-        question?.question_hash ??
-        question?.questionHash ??
-        question?.slug ??
-        question?.id ??
-        null;
+      const questionHash = question?.questionHash ?? null;
 
       setPublishedQuestion({
         hash: questionHash,
@@ -181,6 +264,7 @@ function PostQuestion() {
     } catch (err) {
       setError(err.message || "Unable to publish your question.");
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   }
@@ -190,7 +274,9 @@ function PostQuestion() {
     setFormData(INITIAL_FORM_DATA);
     setFieldErrors({});
     setError("");
-    setCoachFeedback(null);
+    coachRequestIdRef.current += 1;
+    setIsCoaching(false);
+    setCoachState(null);
     setPublishedQuestion(null);
 
     window.scrollTo({
@@ -202,7 +288,7 @@ function PostQuestion() {
   // Navigate to the published question.
   function handleViewQuestion() {
     if (publishedQuestion?.hash) {
-      navigate(`/questions/${publishedQuestion.hash}`);
+      navigate(`/question/${encodeURIComponent(publishedQuestion.hash)}`);
     } else {
       setError(
         "Your question was published, but the server did not return its question ID or hash.",
@@ -352,6 +438,7 @@ function PostQuestion() {
               name="title"
               type="text"
               value={formData.title}
+              ref={titleRef}
               onChange={handleChange}
               onBlur={handleBlur}
               maxLength={MAX_TITLE_LENGTH}
@@ -389,38 +476,42 @@ function PostQuestion() {
               <div className={styles.toolbar}>
                 <button
                   type="button"
-                  aria-label="Bold"
-                  title="Bold formatting"
-                  disabled
+                  aria-label="Bold selected text"
+                  title="Bold"
+                  onClick={() => insertMarkdown("**")}
+                  disabled={isBusy}
                 >
-                  <Bold size={15} />
+                  <Bold size={15} aria-hidden />
                 </button>
 
                 <button
                   type="button"
-                  aria-label="Italic"
-                  title="Italic formatting"
-                  disabled
+                  aria-label="Italicize selected text"
+                  title="Italic"
+                  onClick={() => insertMarkdown("*")}
+                  disabled={isBusy}
                 >
-                  <Italic size={15} />
+                  <Italic size={15} aria-hidden />
                 </button>
 
                 <button
                   type="button"
-                  aria-label="Insert link"
-                  title="Insert link"
-                  disabled
+                  aria-label="Format selected text as code"
+                  title="Code"
+                  onClick={() => insertMarkdown("`")}
+                  disabled={isBusy}
                 >
-                  <LinkIcon size={15} />
+                  <Code2 size={15} aria-hidden />
                 </button>
 
                 <button
                   type="button"
-                  aria-label="Insert list"
-                  title="Insert list"
-                  disabled
+                  aria-label="Insert a Markdown link"
+                  title="Link"
+                  onClick={() => insertMarkdown("[", "](url)")}
+                  disabled={isBusy}
                 >
-                  <List size={15} />
+                  <LinkIcon size={15} aria-hidden />
                 </button>
               </div>
 
@@ -433,6 +524,7 @@ function PostQuestion() {
                 placeholder="Describe your problem here..."
                 rows={9}
                 disabled={isBusy}
+                ref={contentRef}
                 aria-invalid={Boolean(fieldErrors.content)}
                 aria-describedby={
                   fieldErrors.content ? "content-error" : undefined
@@ -475,31 +567,49 @@ function PostQuestion() {
             <span>Suggestions only. You still choose what to post.</span>
           </div>
 
-          {/* AI feedback panel */}
-          {coachFeedback && (
-            <section className={styles.feedbackPanel}>
-              <h3>
+          {coachState?.status === "error" && (
+            <div className={styles.apiError} role="alert">
+              {coachState.message}
+            </div>
+          )}
+
+          {/* One Draft Coach panel: suggestions never edit the draft automatically. */}
+          {coachState?.status === "success" && (
+            <section
+              className={styles.feedbackPanel}
+              aria-labelledby="draft-coach-title"
+              aria-live="polite"
+            >
+              <h3 id="draft-coach-title">
                 <Sparkles size={17} />
-                AI Draft Coach
+                Draft Coach suggestions
               </h3>
+              <p>
+                Review each tip, edit your draft yourself, and mark the ones
+                you choose to apply. Your draft was not changed automatically.
+              </p>
+              <ul className={styles.tipList}>
+                {coachState.tips.map((tip, index) => {
+                  const isApplied = coachState.appliedTips.includes(index);
 
-              <p>{coachFeedback.feedback}</p>
-
-              {coachFeedback.tips.length > 0 && (
-                <ul>
-                  {coachFeedback.tips.map((tip, index) => (
-                    <li key={index}>
-                      {typeof tip === "string"
-                        ? tip
-                        : tip?.suggestion ||
-                          tip?.description ||
-                          tip?.message ||
-                          tip?.title ||
-                          JSON.stringify(tip)}
+                  return (
+                    <li className={styles.tip} key={`${index}-${tip}`}>
+                      <span>{tip}</span>
+                      <button
+                        aria-pressed={isApplied}
+                        className={`${styles.applyTip} ${
+                          isApplied ? styles.applyTipApplied : ""
+                        }`}
+                        onClick={() => toggleTipApplied(index)}
+                        type="button"
+                      >
+                        {isApplied ? <Check size={14} aria-hidden /> : null}
+                        {isApplied ? "Used" : "Mark as used"}
+                      </button>
                     </li>
-                  ))}
-                </ul>
-              )}
+                  );
+                })}
+              </ul>
             </section>
           )}
 

@@ -5,34 +5,46 @@ import { apiClient } from "./core/api.client.js";
  */
 function handleQuestionError(error) {
   if (!error.response) {
-    if (error.code === "ECONNABORTED") {
-      return new Error("The request timed out. Please try again.");
-    }
-
-    return new Error(
-      "Unable to connect to the server. Please check your connection.",
+    const normalizedError = new Error(
+      error.code === "ECONNABORTED"
+        ? "The request timed out. Please try again."
+        : "Unable to connect to the server. Please check your connection.",
     );
+    normalizedError.code = error.code;
+    return normalizedError;
   }
 
   const { status, data } = error.response;
   const message = data?.msg || data?.message;
+  let userMessage;
 
   switch (status) {
     case 400:
-      return new Error(message || "Please check your question details.");
+      userMessage = message || "Please check your question details.";
+      break;
 
     case 401:
-      return new Error("Your session has expired. Please log in again.");
+      userMessage = "Your session has expired. Please log in again.";
+      break;
 
     case 500:
-      return new Error("Something went wrong on the server. Please try again.");
+      userMessage =
+        message || "Something went wrong on the server. Please try again.";
+      break;
 
     case 503:
-      return new Error("The AI service is temporarily unavailable.");
+      userMessage = message || "The AI service is temporarily unavailable.";
+      break;
 
     default:
-      return new Error(message || "An unexpected error occurred.");
+      userMessage = message || "An unexpected error occurred.";
   }
+
+  const normalizedError = new Error(userMessage);
+  normalizedError.code = error.code;
+  normalizedError.status = status;
+  normalizedError.response = error.response;
+  return normalizedError;
 }
 
 /**
