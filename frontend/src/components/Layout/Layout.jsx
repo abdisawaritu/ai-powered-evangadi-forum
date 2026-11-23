@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { MessageSquare } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import Navbar from "../Navbar/Navbar.jsx";
@@ -9,6 +9,14 @@ import styles from "./Layout.module.css";
 /** Below this width the sidebar becomes a slide-in drawer (keep in sync with the CSS). */
 const MOBILE_QUERY = "(max-width: 767px)";
 const COLLAPSED_KEY = "sidebar-collapsed";
+
+/** Footer shortcuts: same destinations as the reference app footer. */
+const FOOTER_LINKS = [
+  { label: "Home", to: "/dashboard" },
+  { label: "Your topics", to: "/my-questions" },
+  { label: "Ask a question", to: "/questions/ask" },
+  { label: "Public overview", to: "/" },
+];
 
 function readCollapsed() {
   try {
@@ -150,19 +158,19 @@ export default function Layout() {
                 learners.
               </p>
             </div>
-            <nav className={styles["layout__footer-nav"]}>
-              <a href="#" className={styles["layout__footer-link"]}>
-                About
-              </a>
-              <a href="#" className={styles["layout__footer-link"]}>
-                Privacy
-              </a>
-              <a href="#" className={styles["layout__footer-link"]}>
-                Terms
-              </a>
-              <a href="#" className={styles["layout__footer-link"]}>
-                Contact
-              </a>
+            <nav
+              className={styles["layout__footer-nav"]}
+              aria-label="Footer links"
+            >
+              {FOOTER_LINKS.map(({ label, to }) => (
+                <Link
+                  key={to}
+                  to={to}
+                  className={styles["layout__footer-link"]}
+                >
+                  {label}
+                </Link>
+              ))}
             </nav>
           </div>
         </footer>
