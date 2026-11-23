@@ -1,24 +1,20 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState } from "react";
 import { authService } from "./../services/auth/auth.service";
 import { useNavigate } from "react-router-dom";
 
 const AuthContext = createContext(undefined);
 
+/** Restores the session saved in localStorage (token + user) on first render. */
+function getInitialUser() {
+  const token = authService.getStoredToken();
+  const storedUser = authService.getStoredUser();
+  return token && storedUser ? storedUser : null;
+}
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(getInitialUser);
+  const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    const token = authService.getStoredToken();
-    const storedUser = authService.getStoredUser();
-
-    if (token && storedUser) {
-      setUser(storedUser);
-    }
-
-    setLoading(false);
-  }, []);
 
   const login = async (credentials) => {
     setLoading(true);
@@ -26,8 +22,6 @@ export function AuthProvider({ children }) {
       const { user } = await authService.login(credentials);
       setUser(user);
       return { success: true };
-    } catch (error) {
-      throw error;
     } finally {
       setLoading(false);
     }
@@ -65,6 +59,8 @@ export function AuthProvider({ children }) {
   );
 }
 
+// The hook lives next to its provider by design; fast refresh still works for the provider.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);
 

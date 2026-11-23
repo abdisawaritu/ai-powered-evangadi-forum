@@ -21,37 +21,39 @@ export default function Navbar({
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Initialize searchTerm from URL if we are already on the dashboard
-  const [searchTerm, setSearchTerm] = useState(() => {
-    const params = new URLSearchParams(location.search);
-    return params.get("q") || params.get("semantic") || "";
-  });
+  const isDashboard = location.pathname === "/dashboard";
+  const urlParams = new URLSearchParams(location.search);
+  const semanticInUrl = isDashboard && Boolean(urlParams.get("semantic"));
+  // The URL is the source of truth for the search box on the dashboard.
+  const urlTerm = isDashboard
+    ? urlParams.get("q") || urlParams.get("semantic") || ""
+    : "";
+  const urlKey = `${location.pathname}${location.search}`;
 
-  // Keep input in sync with URL if it changes externally
-  useEffect(() => {
-    if (location.pathname === "/dashboard") {
-      const params = new URLSearchParams(location.search);
-      setSearchTerm(params.get("q") || params.get("semantic") || "");
-    } else {
-      setSearchTerm("");
-    }
-  }, [location.search, location.pathname]);
+  // What the user is typing. It belongs to the URL it was typed on, so any
+  // navigation (search, AI search, leaving the page) discards it automatically.
+  const [draft, setDraft] = useState(null);
+  const activeDraft = draft?.urlKey === urlKey ? draft.value : null;
+  const searchTerm = activeDraft ?? urlTerm;
+  const setSearchTerm = (value) => setDraft({ urlKey, value });
 
   // Debounced keyword search: updates `?q=` on the dashboard (500ms quiet period).
+  // Only runs for typed input, so restoring a URL never rewrites it.
   useEffect(() => {
+    if (activeDraft === null) return undefined;
+
     const delayDebounceFn = setTimeout(() => {
-      if (searchTerm.trim() !== "") {
-        navigate(`/dashboard?q=${encodeURIComponent(searchTerm)}`);
-      } else if (
-        location.pathname === "/dashboard" &&
-        !new URLSearchParams(location.search).get("semantic")
-      ) {
-        navigate("/dashboard");
+      if (activeDraft.trim() !== "") {
+        navigate(`/dashboard?q=${encodeURIComponent(activeDraft)}`, {
+          replace: isDashboard,
+        });
+      } else if (isDashboard && !semanticInUrl) {
+        navigate("/dashboard", { replace: true });
       }
     }, 500);
 
     return () => clearTimeout(delayDebounceFn);
-  }, [searchTerm, navigate, location.pathname]);
+  }, [activeDraft, isDashboard, semanticInUrl, navigate]);
 
   const handleSemanticSearch = (e) => {
     e.preventDefault();
