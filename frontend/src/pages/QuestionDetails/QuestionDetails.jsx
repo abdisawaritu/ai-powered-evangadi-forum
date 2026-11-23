@@ -426,7 +426,7 @@ function QuestionDetailsContent({ questionHash }) {
           {currentState.message}
         </p>
         <Link className={styles.questionDetails__returnLink} to="/dashboard">
-          Return to the question feed
+          Return to Dashboard
         </Link>
       </div>
     );
@@ -441,7 +441,7 @@ function QuestionDetailsContent({ questionHash }) {
     <div className={styles.questionDetails}>
       <Link className={styles.questionDetails__backLink} to="/dashboard">
         <ArrowLeft size={17} aria-hidden />
-        Back to the question feed
+        Back to feed
       </Link>
 
       <div className={styles.questionDetails__topGrid}>
@@ -456,7 +456,7 @@ function QuestionDetailsContent({ questionHash }) {
               </span>
               {formatDate(question.createdAt) && (
                 <span className={styles.questionDetails__date}>
-                  Asked {formatDate(question.createdAt)}
+                  Posted {formatDate(question.createdAt)}
                 </span>
               )}
             </span>
@@ -485,7 +485,7 @@ function QuestionDetailsContent({ questionHash }) {
               href="#answers"
             >
               <MessageSquare size={15} aria-hidden />
-              {answerCount} {answerCount === 1 ? "answer" : "answers"}
+              {answerCount} {answerCount === 1 ? "Answer" : "Answers"}
             </a>
             {copyError && (
               <span className={styles.questionDetails__copyError} role="status">
@@ -503,7 +503,7 @@ function QuestionDetailsContent({ questionHash }) {
             className={styles.questionDetails__sectionTitle}
             id="related-questions-title"
           >
-            Related questions
+            Related Questions
           </h2>
           {!currentSimilarState ||
           currentSimilarState.status === "loading" ? (
@@ -554,7 +554,7 @@ function QuestionDetailsContent({ questionHash }) {
         aria-labelledby="answers-title"
       >
         <h2 className={styles.questionDetails__sectionTitle} id="answers-title">
-          Community answers ({answerCount})
+          Community Answers ({answerCount})
         </h2>
         {answers.length === 0 ? (
           <div className={styles.questionDetails__emptyAnswers} role="status">

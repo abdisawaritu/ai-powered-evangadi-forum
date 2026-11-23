@@ -48,6 +48,12 @@
   --border-hover: #cbd5e1;
   --border-focus: #f97316;
 
+  /* Avatar colors (question authors vs answer authors) */
+  --avatar-question-bg: #a5f3fc; /* Cyan-200 */
+  --avatar-question-text: #155e75; /* Cyan-800 */
+  --avatar-answer-bg: #5eead4; /* Teal-300 */
+  --avatar-answer-text: #134e4a; /* Teal-900 */
+
   /* Status colors */
   --success: #10b981;
   --success-light: #d1fae5;
