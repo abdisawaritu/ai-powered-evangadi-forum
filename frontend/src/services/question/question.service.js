@@ -3,9 +3,10 @@ import { apiClient } from "../core/api.client.js";
 /**
  * Turns an axios error into a user-facing Error (prefers the backend message).
  * @param {unknown} error
+ * @param {string} [fallback] Message used when the backend sends none.
  * @returns {Error}
  */
-function handleQuestionError(error) {
+function handleQuestionError(error, fallback = "Failed to load questions.") {
   if (!error.response) {
     const normalizedError = new Error(
       error.code === "ECONNABORTED"
@@ -19,7 +20,7 @@ function handleQuestionError(error) {
 
   const backendMessage =
     error.response.data?.msg || error.response.data?.message;
-  const normalizedError = new Error(backendMessage || "Failed to load questions.");
+  const normalizedError = new Error(backendMessage || fallback);
   normalizedError.code = error.code;
   normalizedError.status = error.response.status;
   normalizedError.response = error.response;
@@ -27,7 +28,49 @@ function handleQuestionError(error) {
   return normalizedError;
 }
 
-export const ANSWER_FIT_TIMEOUT_MS = 60_000;
+/**
+ * Timeout for requests that wait on Gemini (embedding, draft coach, answer fit).
+ * Longer than the client default so a slow AI call is not reported as failed
+ * while the server is still completing it (which could lead to duplicate posts).
+ */
+export const AI_REQUEST_TIMEOUT_MS = 60_000;
+export const ANSWER_FIT_TIMEOUT_MS = AI_REQUEST_TIMEOUT_MS;
+
+/**
+ * Creates a question. The backend generates its embedding before responding.
+ * @param {{ title: string, content: string }} question
+ * @returns {Promise<{ id: number, questionHash: string, title: string, content: string }>}
+ */
+async function createQuestion({ title, content }) {
+  try {
+    const response = await apiClient.post(
+      "/api/questions",
+      { title, content },
+      { timeout: AI_REQUEST_TIMEOUT_MS },
+    );
+    return response.data?.data;
+  } catch (error) {
+    throw handleQuestionError(error, "Failed to post question. Please try again.");
+  }
+}
+
+/**
+ * Asks the AI Draft Coach for suggestions on a question draft.
+ * @param {{ title?: string, content: string }} draft
+ * @returns {Promise<{ tips: string[] }>}
+ */
+async function generateQuestionDraftCoach({ title, content }) {
+  try {
+    const response = await apiClient.post(
+      "/api/questions/draft-coach",
+      { title, content },
+      { timeout: AI_REQUEST_TIMEOUT_MS },
+    );
+    return response.data?.data;
+  } catch (error) {
+    throw handleQuestionError(error, "Draft Coach is unavailable. Please try again later.");
+  }
+}
 
 /**
  * Fetches one question and its answers using the backend's question-hash route.
@@ -119,6 +162,8 @@ async function searchQuestionsSemantic(query, { k, threshold } = {}) {
 }
 
 export const questionService = {
+  createQuestion,
+  generateQuestionDraftCoach,
   getQuestions,
   getQuestionByHash,
   searchQuestionsSemantic,
@@ -126,6 +171,8 @@ export const questionService = {
   assessAnswerFit,
 };
 export {
+  createQuestion,
+  generateQuestionDraftCoach,
   getQuestions,
   getQuestionByHash,
   searchQuestionsSemantic,
