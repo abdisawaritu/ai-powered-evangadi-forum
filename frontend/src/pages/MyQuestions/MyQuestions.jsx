@@ -25,6 +25,10 @@ function getInitials(author) {
     .toUpperCase();
 }
 
+function getExcerpt(content) {
+  return typeof content === "string" ? content.replace(/\s+/g, " ").trim() : "";
+}
+
 export default function MyQuestions() {
   const { user } = useAuth();
   const userKey = user?.id == null ? null : String(user.id);
@@ -91,8 +95,8 @@ export default function MyQuestions() {
             Your topics
           </h1>
           <p className={styles.myQuestions__description}>
-            Questions you have posted. Open a thread to review its details and
-            answers.
+            Only questions you created. Open one to read answers or add
+            follow-ups. Rows use the same left accent as your threads on Home.
           </p>
         </div>
         <Link
@@ -141,6 +145,8 @@ export default function MyQuestions() {
         <ul className={styles.myQuestions__list}>
           {questions.map((question) => {
             const answerCount = Number(question.answerCount || 0);
+            const excerpt = getExcerpt(question.content);
+            const postedTime = timeAgo(question.createdAt);
 
             return (
               <li key={question.id || question.questionHash}>
@@ -160,16 +166,18 @@ export default function MyQuestions() {
                         Yours
                       </span>
                     </span>
-                    <span className={styles.myQuestions__excerpt}>
-                      {question.content}
-                    </span>
+                    {excerpt && (
+                      <span className={styles.myQuestions__excerpt}>
+                        {excerpt}
+                      </span>
+                    )}
                     <span className={styles.myQuestions__meta}>
                       <span className={styles.myQuestions__answerCount}>
                         <MessageSquare size={13} aria-hidden />
                         {answerCount}{" "}
                         {answerCount === 1 ? "reply" : "replies"}
                       </span>
-                      <span>{timeAgo(question.createdAt)}</span>
+                      {postedTime && <span>{postedTime} by You</span>}
                     </span>
                   </span>
                 </Link>
