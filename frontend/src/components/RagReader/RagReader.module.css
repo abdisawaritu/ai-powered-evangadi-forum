@@ -1,0 +1,80 @@
+/* Reader panel of the RAG Documents page. Matches rag-preview-loading.png,
+   rag-selected-pending.png and the empty state in rag-documents-page.png. */
+
+.ragReader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.ragReader__header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.ragReader__title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ragReader__subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+/* Empty selection and "not ready" message: dashed muted box, centred text. */
+.ragReader__notice {
+  padding: var(--spacing-2xl) var(--spacing-xl);
+  text-align: center;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  background-color: var(--surface-container-low);
+  border: 1px dashed var(--border-hover);
+  border-radius: var(--radius-md);
+}
+
+.ragReader__notice strong {
+  color: var(--text-primary);
+}
+
+/* Loading box and iframe share one size so the panel does not jump. */
+.ragReader__loading,
+.ragReader__frame {
+  width: 100%;
+  height: 22rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.ragReader__loading {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  background-color: var(--surface-container-low);
+}
+
+.ragReader__frame {
+  display: block;
+  background-color: var(--surface);
+}
+
+.ragReader__error {
+  padding: var(--spacing-lg);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--error);
+  background-color: var(--error-light);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 768px) {
+  .ragReader__loading,
+  .ragReader__frame {
+    height: 60vh;
+  }
+}
