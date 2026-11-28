@@ -46,7 +46,8 @@
 .ragReader__loading,
 .ragReader__frame {
   width: 100%;
-  height: 22rem;
+  /* Tall enough to read a page comfortably; never shorter than 32rem. */
+  height: max(32rem, 75vh);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
@@ -75,6 +76,6 @@
 @media (max-width: 768px) {
   .ragReader__loading,
   .ragReader__frame {
-    height: 60vh;
+    height: 70vh;
   }
 }
