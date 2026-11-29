@@ -1,4 +1,4 @@
-import { createDocumentFromUploadService } from "../service/rag.service.js";
+import { createDocumentFromUploadService, listDocumentsForUserService } from "../service/rag.service.js";
 
 export const createDocumentController = async (req, res, next) => {
   try {
@@ -16,3 +16,17 @@ export const createDocumentController = async (req, res, next) => {
     next(error);
   }
 };
+
+export const listDocumentsController = async (req, res, next) => {
+  try {
+    const documents = await listDocumentsForUserService(req.user.id)
+
+    return res.status(200).json({
+      success: true,
+      message: "Documents fetched successfully",
+      data: documents
+    })
+  } catch (error) {
+    next(error)
+  }
+}
