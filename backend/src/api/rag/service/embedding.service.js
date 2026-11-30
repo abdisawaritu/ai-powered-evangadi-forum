@@ -1,8 +1,17 @@
-import { generateEmbedding } from '../../../services/gemini.service.js';
+import { GoogleGenAI } from '@google/genai';
 
+const getGenAIClient = () => {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+    return null;
+  }
+  try {
+    return new GoogleGenAI({ apiKey });
+  } catch {
+    return null;
+  }
+};
 
-
-// tokenization and hashing, normalization and vector cosine similarity handler
 /**
  * Converts text into an L2-normalized numeric vector.
  * Uses a deterministic local hash vector so semantic search works immediately
@@ -10,13 +19,13 @@ import { generateEmbedding } from '../../../services/gemini.service.js';
  *
  * @param {string} text
  * @param {number} dimensions
- * @returns {number[]}
+ * @returns {Promise<number[]>}
  */
 export const embedText = async (text, dimensions = 64) => {
   const vector = new Array(dimensions).fill(0);
 
   // Split text into clean lowercase word tokens
-  const tokens = text
+  const tokens = String(text || '')
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
@@ -76,9 +85,41 @@ export const cosineSimilarity = (vecA, vecB) => {
   return Number(dotProduct.toFixed(4));
 };
 
+/**
+ * Generates embedding using Gemini or falls back to local embedText.
+ *
+ * @param {string} text
+ * @param {string} taskType
+ * @returns {Promise<number[]>}
+ */
+export const generateEmbedding = async (text, taskType = 'RETRIEVAL_DOCUMENT') => {
+  const ai = getGenAIClient();
+  if (ai) {
+    try {
+      const embeddingModel =
+        process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001';
+      const response = await ai.models.embedContent({
+        model: embeddingModel,
+        contents: text,
+        config: {
+          taskType,
+          outputDimensionality: 768,
+        },
+      });
+      const values =
+        response.embeddings?.[0]?.values ?? response.embedding?.values;
+      if (Array.isArray(values) && values.length === 768) {
+        return values;
+      }
+    } catch (error) {
+      console.warn('Gemini embedding failed, falling back to local embedText:', error.message);
+    }
+  }
 
-//AI Query Grounded in RAG Document
+  return await embedText(text);
+};
 
+// AI Query Grounded in RAG Document
 
 /**
  * Generates a vector embedding for a user query.
@@ -86,6 +127,16 @@ export const cosineSimilarity = (vecA, vecB) => {
  * @param {string} query - The query text to embed
  * @returns {Promise<number[]>}
  */
-export const generateQueryEmbedding = async query => {
+export const generateQueryEmbedding = async (query) => {
   return await generateEmbedding(query, 'RETRIEVAL_QUERY');
+};
+
+/**
+ * Generates a vector embedding for a document text chunk.
+ *
+ * @param {string} text - The chunk text to embed
+ * @returns {Promise<number[]>}
+ */
+export const generateDocEmbedding = async (text) => {
+  return await generateEmbedding(text, 'RETRIEVAL_DOCUMENT');
 };

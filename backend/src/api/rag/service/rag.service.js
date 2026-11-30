@@ -1,5 +1,16 @@
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile, unlink } from "node:fs/promises";
+import * as pdfParseModule from "pdf-parse";
+import { safeExecute } from "../../../../db/config.js";
 import { NotFoundError } from '../../../utils/errors/index.js';
-import { embedText, cosineSimilarity } from './embedding.service.js';
+import {
+  embedText,
+  cosineSimilarity,
+  generateQueryEmbedding,
+  generateDocEmbedding,
+} from './embedding.service.js';
+import { answerFromRagChunksService } from './ragGemini.service.js';
 
 // Fallback sample PDF excerpts for local testing before real chunk rows exist
 const SAMPLE_DOCUMENTS = {
@@ -9,24 +20,28 @@ const SAMPLE_DOCUMENTS = {
     chunks: [
       {
         chunkId: 'doc1-c1',
+        chunkIndex: 0,
         pageNumber: 1,
         excerpt:
           'Authentication hashes passwords with bcryptjs and signs session tokens using JWT.',
       },
       {
         chunkId: 'doc1-c2',
+        chunkIndex: 1,
         pageNumber: 4,
         excerpt:
           'All SQL queries run through safeExecute with parameterized placeholders to block SQL injection.',
       },
       {
         chunkId: 'doc1-c3',
+        chunkIndex: 2,
         pageNumber: 7,
         excerpt:
           'The modular backend separates routes, validations, controllers, and services.',
       },
       {
         chunkId: 'doc1-c4',
+        chunkIndex: 3,
         pageNumber: 10,
         excerpt:
           'Semantic search embeds queries and chunks into vectors and ranks excerpts by cosine similarity.',
@@ -48,48 +63,73 @@ export const searchDocumentService = async ({
   searchQuery,
   limit = 5,
 }) => {
-  // 1. Check that the requested document exists
-  const document = SAMPLE_DOCUMENTS[documentId];
-  if (!document) {
+  let chunks = [];
+  let docTitle = '';
+
+  let docRows = [];
+  try {
+    docRows = await safeExecute(
+      `SELECT document_id, title FROM documents WHERE document_id = ? LIMIT 1`,
+      [documentId],
+    );
+  } catch (dbErr) {
+    console.warn('Database query failed in searchDocumentService, falling back to sample documents:', dbErr.message);
+  }
+
+  if (docRows.length > 0) {
+    docTitle = docRows[0].title;
+    const chunkRows = await safeExecute(
+      `SELECT chunk_id, chunk_index, content, page_start, page_end FROM document_chunks WHERE document_id = ? ORDER BY chunk_index ASC`,
+      [documentId],
+    );
+    chunks = chunkRows.map((row) => ({
+      chunkId: row.chunk_id,
+      chunkIndex: Number(row.chunk_index),
+      pageNumber: row.page_start || (row.chunk_index + 1),
+      excerpt: row.content,
+    }));
+  } else if (SAMPLE_DOCUMENTS[documentId]) {
+    const doc = SAMPLE_DOCUMENTS[documentId];
+    docTitle = doc.title;
+    chunks = doc.chunks.map((c, idx) => ({
+      chunkId: c.chunkId ?? idx,
+      chunkIndex: Number(c.chunkIndex ?? idx),
+      pageNumber: c.pageNumber ?? (idx + 1),
+      excerpt: c.excerpt,
+    }));
+  } else {
     throw new NotFoundError(`Document with id ${documentId} not found`);
   }
 
-  // 2. Embed the user's search query into a vector once
-  const queryVector = await embedText(searchQuery);
+  const queryVector = await generateQueryEmbedding(searchQuery);
 
-  // 3. Score each chunk inside this document against the query vector
   const scoredChunks = await Promise.all(
-    document.chunks.map(async (chunk) => {
-      const chunkVector = chunk.embedding ?? (await embedText(chunk.excerpt));
+    chunks.map(async (chunk) => {
+      const chunkVector = await generateDocEmbedding(chunk.excerpt);
       const score = cosineSimilarity(queryVector, chunkVector);
 
       return {
         chunkId: chunk.chunkId,
+        chunkIndex: chunk.chunkIndex,
         pageNumber: chunk.pageNumber,
         excerpt: chunk.excerpt,
         score,
       };
-    })
+    }),
   );
 
-  // 4. Sort descending by similarity score and keep top `limit` excerpts
   const results = scoredChunks
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 
   return {
-    documentId: document.documentId,
-    documentTitle: document.title,
+    documentId,
+    documentTitle: docTitle,
     query: searchQuery,
     totalResults: results.length,
     results,
   };
 };
-import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile, unlink } from "node:fs/promises";
-import pdfParse from "pdf-parse";
-import { safeExecute } from "../../../../db/config.js";
 
 const validatePdfContent = (file) => {
   if (!file?.buffer || file.buffer.length === 0) {
@@ -193,8 +233,24 @@ const upsertDocumentChunks = async (documentId, chunks) => {
   }
 };
 
+const parsePdf = async (fileBuffer) => {
+  if (typeof pdfParseModule.default === "function") {
+    return await pdfParseModule.default(fileBuffer);
+  }
+  if (typeof pdfParseModule.PDFParse === "function") {
+    const parser = new pdfParseModule.PDFParse({ data: fileBuffer });
+    if (typeof parser.load === "function") await parser.load();
+    const textResult = typeof parser.getText === "function" ? await parser.getText() : "";
+    return {
+      text: typeof textResult === "string" ? textResult : (textResult?.text || ""),
+      numpages: parser.numPages || null,
+    };
+  }
+  return { text: fileBuffer.toString("utf-8"), numpages: 1 };
+};
+
 const processPdfDocumentContent = async (documentId, fileBuffer) => {
-  const parsed = await pdfParse(fileBuffer);
+  const parsed = await parsePdf(fileBuffer);
   const chunks = splitTextIntoChunks(parsed?.text || "");
 
   if (chunks.length === 0) {
@@ -279,21 +335,20 @@ export const createDocumentFromUploadService = async (userId, file) => {
   return documents[0];
 };
 
-
-export const listDocumentsForUserService = async (userId ) => {
-  const allDocuments = await safeExecute("SELECT * FROM documents WHERE user_id = ? ORDER BY created_at DESC;", [userId])
+export const listDocumentsForUserService = async (userId) => {
+  const allDocuments = await safeExecute("SELECT * FROM documents WHERE user_id = ? ORDER BY created_at DESC;", [userId]);
   const documents = allDocuments.map(row =>
-  Object.fromEntries(
-    Object.entries(row).map(([key, value]) => [
-      key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
-      value
-    ])
-  )
-);
-
+    Object.fromEntries(
+      Object.entries(row).map(([key, value]) => [
+        key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
+        value
+      ])
+    )
+  );
 
   return documents;
-} 
+};
+
 export const getDocumentMetadataService = async (userId, documentId) => {
   const documents = await safeExecute(
     `SELECT
@@ -373,5 +428,110 @@ export const getDocumentMetadataService = async (userId, documentId) => {
     preview,
     createdAt: document.created_at,
     updatedAt: document.updated_at,
+  };
+};
+
+// AI Query Grounded in RAG Document
+
+/**
+ * AI Query Grounded in RAG Document.
+ * Retrieves relevant chunks for the given query and generates an AI answer grounded in them.
+ *
+ * @param {Object} params
+ * @param {number} params.documentId - The ID of the document to query
+ * @param {number} params.userId - The authenticated user ID
+ * @param {string} params.query - The user's question
+ * @returns {Promise<{ answer: string, citations: Array<{ ref: number, chunkIndex: number }> }>}
+ */
+export const queryDocumentService = async ({ documentId, userId, query }) => {
+  let chunks = [];
+
+  // 1. Try finding document and chunks in the database
+  let docRows = [];
+  try {
+    docRows = await safeExecute(
+      `SELECT document_id, user_id, title, status FROM documents WHERE document_id = ? LIMIT 1`,
+      [documentId],
+    );
+  } catch (dbErr) {
+    console.warn('Database query failed in queryDocumentService, falling back to sample documents:', dbErr.message);
+  }
+
+  if (docRows.length > 0) {
+    const doc = docRows[0];
+    if (doc.status !== 'ready') {
+      const error = new Error('Document is not ready for querying.');
+      error.statusCode = 400;
+      error.expose = true;
+      throw error;
+    }
+
+    const chunkRows = await safeExecute(
+      `SELECT chunk_id, chunk_index, content, page_start, page_end FROM document_chunks WHERE document_id = ? ORDER BY chunk_index ASC`,
+      [documentId],
+    );
+
+    chunks = chunkRows.map((row) => ({
+      chunkId: row.chunk_id,
+      chunkIndex: Number(row.chunk_index),
+      pageNumber: row.page_start || (row.chunk_index + 1),
+      excerpt: row.content,
+    }));
+  } else if (SAMPLE_DOCUMENTS[documentId]) {
+    // 2. Fallback to sample document for local testing / demo
+    const sampleDoc = SAMPLE_DOCUMENTS[documentId];
+    chunks = sampleDoc.chunks.map((c, idx) => ({
+      chunkId: c.chunkId ?? idx,
+      chunkIndex: Number(c.chunkIndex ?? idx),
+      pageNumber: c.pageNumber ?? (idx + 1),
+      excerpt: c.excerpt,
+    }));
+  } else {
+    throw new NotFoundError(`Document with id ${documentId} not found`);
+  }
+
+  // 3. If there are no chunks available, return empty context response
+  if (chunks.length === 0) {
+    const answer = await answerFromRagChunksService({ query, chunks: [] });
+    return {
+      answer,
+      citations: [],
+    };
+  }
+
+  // 4. Rank chunks against user query using vector similarity
+  const queryVector = await generateQueryEmbedding(query);
+
+  const scoredChunks = await Promise.all(
+    chunks.map(async (chunk) => {
+      const chunkVector = await generateDocEmbedding(chunk.excerpt);
+      const score = cosineSimilarity(queryVector, chunkVector);
+      return {
+        ...chunk,
+        score,
+      };
+    }),
+  );
+
+  // 5. Select top relevant context chunks (up to 4 chunks)
+  const topChunks = scoredChunks
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+
+  // 6. Generate grounded answer using Gemini service
+  const answer = await answerFromRagChunksService({
+    query,
+    chunks: topChunks,
+  });
+
+  // 7. Format citation references matching [ref 1], [ref 2]...
+  const citations = topChunks.map((chunk, index) => ({
+    ref: index + 1,
+    chunkIndex: chunk.chunkIndex,
+  }));
+
+  return {
+    answer,
+    citations,
   };
 };

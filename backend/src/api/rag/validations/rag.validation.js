@@ -23,4 +23,5 @@ export const queryDocumentValidation = [
     .withMessage('Query is required')
     .isLength({ min: 1 })
     .withMessage('Query cannot be empty'),
+  validationErrorHandler,
 ];

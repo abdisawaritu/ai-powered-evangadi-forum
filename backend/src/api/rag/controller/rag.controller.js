@@ -1,41 +1,39 @@
-// Router validation controller service link
-// Reading documentID from req.params and search parameters from validation and then passing them to a variable and accept response(like we did on auth and answers)
-
 import { StatusCodes } from "http-status-codes";
-import { searchDocumentValidations } from "../validations/rag.validations";
-import { queryDocumentService } from '../service/rag.service.js';
-/**
- * This is where the GET/api/rag/documents:documentID/search is performed
- */
-
-// 1. extract the validated parameters:
-export const searchDocumentController = async(req, res, next)=>{
-    try {
-        const documentID = Number(req.params.documentID);
-        const searchQuery = req.query.q;
-        const limit = req.query.limit ? Number(req.query.limit) : 5;
-        // business logic and similarity ranking to the service layer we do later:
-        const searchResult = await searchDocumentService({
-            documentID,
-            searchQuery,
-            limit,
-        });
-
-        // response with a 200 ok
-        return res.status(StatusCodes.OK).json({
-            success: true,
-            data : searchResult,
-        })
-    } catch (error) {
-        return next(error);
-    }
-}
-import { createDocumentFromUploadService, listDocumentsForUserService } from "../service/rag.service.js";
 import {
   createDocumentFromUploadService,
+  listDocumentsForUserService,
   getDocumentMetadataService,
+  searchDocumentService,
+  queryDocumentService,
 } from "../service/rag.service.js";
 
+/**
+ * Controller for GET /api/rag/documents/:documentId/search
+ */
+export const searchDocumentController = async (req, res, next) => {
+  try {
+    const documentId = Number(req.params.documentId || req.params.documentID);
+    const searchQuery = req.query.q || req.query.query;
+    const limit = req.query.limit ? Number(req.query.limit) : 5;
+
+    const searchResult = await searchDocumentService({
+      documentId,
+      searchQuery,
+      limit,
+    });
+
+    return res.status(StatusCodes.OK).json({
+      success: true,
+      data: searchResult,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * Controller for POST /api/rag/documents
+ */
 export const createDocumentController = async (req, res, next) => {
   try {
     const document = await createDocumentFromUploadService(
@@ -43,7 +41,7 @@ export const createDocumentController = async (req, res, next) => {
       req.file,
     );
 
-    return res.status(201).json({
+    return res.status(StatusCodes.CREATED).json({
       success: true,
       message: "Document uploaded and processed successfully.",
       data: document,
@@ -53,19 +51,26 @@ export const createDocumentController = async (req, res, next) => {
   }
 };
 
+/**
+ * Controller for GET /api/rag/documents
+ */
 export const listDocumentsController = async (req, res, next) => {
   try {
-    const documents = await listDocumentsForUserService(req.user.id)
+    const documents = await listDocumentsForUserService(req.user.id);
 
-    return res.status(200).json({
+    return res.status(StatusCodes.OK).json({
       success: true,
       message: "Documents fetched successfully",
-      data: documents
-    })
+      data: documents,
+    });
   } catch (error) {
-    next(error)
+    next(error);
   }
-}
+};
+
+/**
+ * Controller for GET /api/rag/documents/:documentId/metadata
+ */
 export const getDocumentMetadataController = async (req, res, next) => {
   try {
     const metadata = await getDocumentMetadataService(
@@ -73,7 +78,7 @@ export const getDocumentMetadataController = async (req, res, next) => {
       Number(req.params.documentId),
     );
 
-    return res.status(200).json({
+    return res.status(StatusCodes.OK).json({
       success: true,
       message: "Document metadata fetched successfully.",
       data: metadata,
@@ -83,8 +88,7 @@ export const getDocumentMetadataController = async (req, res, next) => {
   }
 };
 
-
-//AI Query Grounded in RAG Document
+// AI Query Grounded in RAG Document
 
 /**
  * Controller for POST /api/rag/documents/:documentId/query
@@ -95,18 +99,17 @@ export const queryDocumentController = async (req, res, next) => {
     const { query } = req.body;
     const userId = req.user.id;
 
-     const data = await queryDocumentService({
-      documentId,
+    const data = await queryDocumentService({
+      documentId: Number(documentId),
       userId,
       query,
     });
 
-     res.status(StatusCodes.OK).json({
+    res.status(StatusCodes.OK).json({
       success: true,
       message: 'Answer and citations',
       data,
     });
-
   } catch (error) {
     next(error);
   }
