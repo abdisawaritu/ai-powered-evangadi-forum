@@ -84,6 +84,8 @@ export const getDocumentMetadataController = async (req, res, next) => {
 };
 
 
+//AI Query Grounded in RAG Document
+
 /**
  * Controller for POST /api/rag/documents/:documentId/query
  */
