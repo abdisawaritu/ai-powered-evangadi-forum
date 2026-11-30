@@ -19,6 +19,22 @@ export const answerFromRagChunksService = async ({ query, chunks }) => {
         `[ref ${idx + 1}] (Section ${c.chunkIndex + 1}):\n${c.excerpt}`,
     )
     .join('\n\n---\n\n');
+
+
+      const prompt = `You are an AI assistant answering questions strictly based on the provided document excerpts below.
+Follow these rules:
+1. Base your answer solely on the provided context excerpts. Do not fabricate information.
+2. If the excerpts do not contain the answer, say "Based on the provided document, I cannot find an answer to this question."
+3. Cite the relevant source excerpts in your text using [ref 1], [ref 2], etc.
+4. Format your answer nicely using markdown.
+
+--- CONTEXT EXCERPTS ---
+${contextText}
+
+--- USER QUESTION ---
+${query}
+
+--- ANSWER ---`;
 };
 
 
