@@ -192,6 +192,21 @@ export const createDocumentFromUploadService = async (userId, file) => {
   return documents[0];
 };
 
+
+export const listDocumentsForUserService = async (userId ) => {
+  const allDocuments = await safeExecute("SELECT * FROM documents WHERE user_id = ? ORDER BY created_at DESC;", [userId])
+  const documents = allDocuments.map(row =>
+  Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
+      value
+    ])
+  )
+);
+
+
+  return documents;
+} 
 export const getDocumentMetadataService = async (userId, documentId) => {
   const documents = await safeExecute(
     `SELECT

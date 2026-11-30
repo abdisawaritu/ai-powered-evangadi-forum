@@ -1,6 +1,7 @@
 import express from "express";
 import { authenticateUser } from "../../../middleware/authentication.js";
 import { createDocumentMulterErrorHandler } from "../rag.upload.config.js";
+import { createDocumentController, listDocumentsController } from "../controller/rag.controller.js";
 import {
   createDocumentController,
   getDocumentMetadataController,
@@ -16,6 +17,8 @@ router.post(
   createDocumentController,
 );
 
+
+router.get("/documents",authenticateUser,listDocumentsController)
 router.get(
   "/documents/:documentId/metadata",
   authenticateUser,
