@@ -13,4 +13,12 @@ export const answerFromRagChunksService = async ({ query, chunks }) => {
     return 'I could not find relevant context in this document to answer your question. Please try rephrasing or asking something directly mentioned in the document.';
   }
 
+   // Format context excerpts with citations
+  const contextText = chunks
+    .map(
+      (c, idx) =>
+        `[ref ${idx + 1}] (Section ${c.chunkIndex + 1}):\n${c.excerpt}`,
+    )
+    .join('\n\n---\n\n');
+
 };
