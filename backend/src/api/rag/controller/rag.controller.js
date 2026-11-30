@@ -82,3 +82,17 @@ export const getDocumentMetadataController = async (req, res, next) => {
     next(error);
   }
 };
+
+
+/**
+ * Controller for POST /api/rag/documents/:documentId/query
+ */
+export const queryDocumentController = async (req, res, next) => {
+  try {
+    const { documentId } = req.params;
+    const { query } = req.body;
+    const userId = req.user.id;
+  } catch (error) {
+    next(error);
+  }
+};
