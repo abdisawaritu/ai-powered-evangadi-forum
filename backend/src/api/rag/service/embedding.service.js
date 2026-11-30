@@ -77,6 +77,7 @@ export const cosineSimilarity = (vecA, vecB) => {
 };
 
 
+//AI Query Grounded in RAG Document
 /**
  * Generates a vector embedding for a search/user query.
  *
