@@ -9,5 +9,8 @@ import { generateTextContent } from '../../../services/gemini.service.js';
  * @returns {Promise<string>} Grounded answer
  */
 export const answerFromRagChunksService = async ({ query, chunks }) => {
+    if (!chunks || chunks.length === 0) {
+    return 'I could not find relevant context in this document to answer your question. Please try rephrasing or asking something directly mentioned in the document.';
+  }
 
 };
