@@ -92,6 +92,13 @@ export const queryDocumentController = async (req, res, next) => {
     const { documentId } = req.params;
     const { query } = req.body;
     const userId = req.user.id;
+
+     const data = await queryDocumentService({
+      documentId,
+      userId,
+      query,
+    });
+    
   } catch (error) {
     next(error);
   }
