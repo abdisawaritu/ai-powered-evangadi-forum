@@ -3,6 +3,7 @@
 
 import { StatusCodes } from "http-status-codes";
 import { searchDocumentValidations } from "../validations/rag.validations";
+import { queryDocumentService } from '../service/rag.service.js';
 /**
  * This is where the GET/api/rag/documents:documentID/search is performed
  */
