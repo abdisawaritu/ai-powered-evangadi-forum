@@ -35,4 +35,10 @@ ${contextText}
 ${query}
 
 --- ANSWER ---`;
+
+ try {
+    return await generateTextContent(prompt);
+  } catch (error) {
+    return `Error generating AI answer: ${error.message}`;
+  }
 };
