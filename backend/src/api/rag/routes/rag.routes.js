@@ -85,6 +85,16 @@ router.get(
 );
 
 /**
+ * @route GET /api/rag/documents/:documentId/metadata
+ */
+router.get(
+  '/documents/:documentId/metadata',
+  authenticateUser,
+  documentIdParamValidation,
+  getDocumentMetaController,
+);
+
+/**
  * @route DELETE /api/rag/documents/:documentId
  */
 router.delete(
@@ -100,6 +110,3 @@ router.delete(
 router.get('/documents', authenticateUser, listDocumentsController);
 
 export default router;
-
-
-

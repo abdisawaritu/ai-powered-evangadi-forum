@@ -813,7 +813,18 @@ export const RAG_NOT_FOUND_ANSWER =
  * @param {{ query: string }} options
  * @returns {Promise<{ answer: string, citations: Array<{ ref, chunk_index, chunk_id, page_start, page_end }>, chunks_used: number[] }>}
  */
-export async function queryDocumentService(userId, documentId, { query }) {
+export async function queryDocumentService(userIdOrParams, maybeDocId, maybeOptions = {}) {
+  let userId, documentId, query;
+  if (typeof userIdOrParams === 'object' && userIdOrParams !== null && !maybeDocId) {
+    userId = userIdOrParams.userId;
+    documentId = userIdOrParams.documentId;
+    query = userIdOrParams.query;
+  } else {
+    userId = userIdOrParams;
+    documentId = maybeDocId;
+    query = maybeOptions?.query;
+  }
+
   const { query: question, results } = await searchInDocumentService(userId, documentId, {
     query,
     k: RAG_QUERY_CONTEXT_K,
@@ -842,3 +853,8 @@ export async function queryDocumentService(userId, documentId, { query }) {
     chunks_used: results.map((result) => result.chunk_id),
   };
 }
+
+// Backwards compatibility aliases
+export const getDocumentMetadataService = getDocumentMetaService;
+export const searchDocumentService = searchInDocumentService;
+

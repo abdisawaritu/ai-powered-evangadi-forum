@@ -238,3 +238,7 @@ export const queryDocumentController = async (req, res, next) => {
     next(error);
   }
 };
+
+// Backwards compatibility aliases
+export const searchDocumentController = searchInDocumentController;
+export const getDocumentMetadataController = getDocumentMetaController;

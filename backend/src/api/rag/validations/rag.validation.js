@@ -52,3 +52,7 @@ export const queryDocumentBodyValidation = [
     .withMessage('query must be at most 2000 characters'),
   validationErrorHandler,
 ];
+
+// Aliases for backwards compatibility
+export const queryDocumentValidation = queryDocumentBodyValidation;
+export const getDocumentMetadataValidation = documentIdParamValidation;
