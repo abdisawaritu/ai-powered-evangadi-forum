@@ -292,30 +292,52 @@
   background-color: var(--error-light);
 }
 
-/* Phone: tighter bar so the page title still fits next to the search box. */
+/* Phone: tighter bar so title, search and account controls fit without horizontal scrolling. */
 @media (max-width: 767px) {
   .navbar {
-    gap: var(--spacing-md);
+    gap: var(--spacing-sm);
     padding-left: var(--spacing-md);
     padding-right: var(--spacing-md);
   }
 
   .navbar__lead {
-    flex-shrink: 0;
+    flex-shrink: 1;
     gap: var(--spacing-sm);
   }
 
   .navbar__titleBlock {
-    flex-shrink: 0;
+    flex-shrink: 1;
+    min-width: 0;
     max-width: none;
   }
 
   .navbar__pageTitle {
+    overflow: hidden;
     white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .navbar__search {
+    min-width: 7rem;
   }
 
   .navbar__actions,
   .navbar__user {
+    flex-shrink: 0;
     gap: var(--spacing-sm);
+  }
+}
+
+/* Below 640px the AI Search button is icon-only, so it needs less reserved space. */
+@media (max-width: 639px) {
+  .navbar__search-input {
+    padding-right: 2.75rem;
+  }
+}
+
+/* Small phones: the avatar is decorative (the sidebar drawer shows the user); keep logout. */
+@media (max-width: 479px) {
+  .navbar__user-avatar {
+    display: none;
   }
 }

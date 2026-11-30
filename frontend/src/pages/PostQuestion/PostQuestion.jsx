@@ -1,548 +1,613 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useRef, useState } from "react";
 import {
-  Sparkles,
-  Send,
   Bold,
+  CheckCircle2,
+  Code2,
   Italic,
-  Link as LinkIcon,
-  List,
+  Link2,
   LoaderCircle,
-  CheckCircle,
+  Send,
+  Sparkles,
 } from "lucide-react";
-
-import { questionService } from "../../services/question.service.js";
+import { Link, useNavigate } from "react-router-dom";
+import { questionService } from "../../services/question/question.service.js";
 import styles from "./PostQuestion.module.css";
 
-const INITIAL_FORM_DATA = {
-  title: "",
-  content: "",
-};
-
+const EMPTY_DRAFT = { title: "", content: "" };
 const MIN_TITLE_LENGTH = 5;
 const MAX_TITLE_LENGTH = 255;
 const MIN_CONTENT_LENGTH = 10;
+const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 
-function PostQuestion() {
+function getDraftErrors(draft) {
+  const errors = {};
+  const title = draft.title.trim();
+  const content = draft.content.trim();
+
+  if (!title) {
+    errors.title = "Question title is required.";
+  } else if (title.length < MIN_TITLE_LENGTH) {
+    errors.title = `Question title must be at least ${MIN_TITLE_LENGTH} characters.`;
+  } else if (title.length > MAX_TITLE_LENGTH) {
+    errors.title = `Question title must be at most ${MAX_TITLE_LENGTH} characters.`;
+  }
+
+  if (!content) {
+    errors.content = "Question content is required.";
+  } else if (content.length < MIN_CONTENT_LENGTH) {
+    errors.content = `Question content must be at least ${MIN_CONTENT_LENGTH} characters.`;
+  }
+
+  return errors;
+}
+
+function getErrorMessage(error, fallback) {
+  return (
+    error?.response?.data?.msg ||
+    error?.response?.data?.message ||
+    error?.message ||
+    fallback
+  );
+}
+
+function PostQuestionIntro() {
+  return (
+    <section className={styles.postQuestion__intro}>
+      <p className={styles.postQuestion__eyebrow}>Ask the cohort</p>
+      <h1 className={styles.postQuestion__pageTitle}>Publish to the forum</h1>
+      <p className={styles.postQuestion__introText}>
+        Public threads help the whole cohort. Write as if a classmate will
+        debug your issue tomorrow. They only know what you put on the page.
+      </p>
+    </section>
+  );
+}
+
+export default function PostQuestion() {
   const navigate = useNavigate();
-
-  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
-  const [fieldErrors, setFieldErrors] = useState({});
-  const [error, setError] = useState("");
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [showValidationErrors, setShowValidationErrors] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isCoaching, setIsCoaching] = useState(false);
-  const [coachFeedback, setCoachFeedback] = useState(null);
-  const [publishedQuestion, setPublishedQuestion] = useState(null);
+  const [coachState, setCoachState] = useState(null);
+  const [createdQuestion, setCreatedQuestion] = useState(null);
+  const titleRef = useRef(null);
+  const contentRef = useRef(null);
+  const submitLockRef = useRef(false);
+  const coachRequestIdRef = useRef(0);
 
-  // Validate one field at a time.
-  function validateField(name, value) {
-    const trimmedValue = value.trim();
+  const draftErrors = showValidationErrors ? getDraftErrors(draft) : {};
+  const isCoaching = coachState?.status === "loading";
+  // Inputs stay locked while publishing or while the coach reviews the draft,
+  // so suggestions always describe the text that was sent.
+  const isBusy = isSubmitting || isCoaching;
 
-    if (name === "title") {
-      if (!trimmedValue) {
-        return "Question title is required.";
-      }
+  function updateDraft(field, value) {
+    setDraft((currentDraft) => ({ ...currentDraft, [field]: value }));
+    coachRequestIdRef.current += 1;
+    setCoachState(null);
+    setSubmitError("");
+  }
 
-      if (trimmedValue.length < MIN_TITLE_LENGTH) {
-        return `Question title must be at least ${MIN_TITLE_LENGTH} characters.`;
-      }
-
-      if (trimmedValue.length > MAX_TITLE_LENGTH) {
-        return `Question title cannot exceed ${MAX_TITLE_LENGTH} characters.`;
-      }
+  function focusFirstInvalidField(errors) {
+    if (errors.title) {
+      titleRef.current?.focus();
+    } else if (errors.content) {
+      contentRef.current?.focus();
     }
-
-    if (name === "content") {
-      if (!trimmedValue) {
-        return "Question content is required.";
-      }
-
-      if (trimmedValue.length < MIN_CONTENT_LENGTH) {
-        return `Question content must be at least ${MIN_CONTENT_LENGTH} characters.`;
-      }
-    }
-
-    return "";
   }
 
-  // Validate both fields.
-  function validateForm() {
-    const errors = {
-      title: validateField("title", formData.title),
-      content: validateField("content", formData.content),
-    };
+  function insertMarkdown(prefix, suffix = prefix) {
+    const editor = contentRef.current;
+    if (!editor || isBusy) return;
 
-    setFieldErrors(errors);
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    const selectedText = draft.content.slice(start, end);
+    const insertion = selectedText
+      ? `${prefix}${selectedText}${suffix}`
+      : `${prefix}${suffix}`;
+    const nextContent =
+      draft.content.slice(0, start) + insertion + draft.content.slice(end);
 
-    return !errors.title && !errors.content;
+    updateDraft("content", nextContent);
+    requestAnimationFrame(() => {
+      editor.focus();
+      const selectionStart = start + prefix.length;
+      const selectionEnd = selectedText
+        ? selectionStart + selectedText.length
+        : selectionStart;
+      editor.setSelectionRange(selectionStart, selectionEnd);
+    });
   }
 
-  // Update input values.
-  function handleChange(event) {
-    const { name, value } = event.target;
-
-    setFormData((previousData) => ({
-      ...previousData,
-      [name]: value,
-    }));
-
-    setError("");
-
-    setFieldErrors((previousErrors) => ({
-      ...previousErrors,
-      [name]: validateField(name, value),
-    }));
-  }
-
-  // Validate when the user leaves a field.
-  function handleBlur(event) {
-    const { name, value } = event.target;
-
-    setFieldErrors((previousErrors) => ({
-      ...previousErrors,
-      [name]: validateField(name, value),
-    }));
-  }
-
-  // Ask AI to review the question draft.
-  async function handleGetFeedback() {
-    setError("");
-
-    if (!validateForm()) {
+  async function handleDraftCoach() {
+    setShowValidationErrors(true);
+    const errors = getDraftErrors(draft);
+    if (Object.keys(errors).length > 0) {
+      focusFirstInvalidField(errors);
       return;
     }
 
-    setIsCoaching(true);
-    setCoachFeedback(null);
+    const requestId = coachRequestIdRef.current + 1;
+    coachRequestIdRef.current = requestId;
+    setCoachState({ status: "loading" });
 
     try {
       const result = await questionService.generateQuestionDraftCoach({
-        title: formData.title.trim(),
-        content: formData.content.trim(),
+        title: draft.title.trim(),
+        content: draft.content.trim(),
       });
+      if (coachRequestIdRef.current !== requestId) return;
 
-      const feedbackData = result?.data ?? result;
+      const tips = result?.tips;
+      if (
+        !Array.isArray(tips) ||
+        tips.length < 3 ||
+        tips.length > 5 ||
+        !tips.every(
+          (tip) => typeof tip === "string" && tip.trim().length > 0,
+        )
+      ) {
+        throw new Error(
+          "Draft Coach returned an unexpected response. No changes were made to your draft.",
+        );
+      }
 
-      const tips = Array.isArray(feedbackData?.tips)
-        ? feedbackData.tips
-        : Array.isArray(feedbackData?.suggestions)
-          ? feedbackData.suggestions
-          : [];
-
-      setCoachFeedback({
-        feedback:
-          feedbackData?.feedback ||
-          feedbackData?.message ||
-          feedbackData?.summary ||
-          "Here is some feedback to help improve your question.",
-        tips,
+      setCoachState({
+        status: "success",
+        tips: tips.map((tip) => tip.trim()),
+        appliedTips: [],
       });
-    } catch (err) {
-      setError(err.message || "Unable to get AI feedback.");
-    } finally {
-      setIsCoaching(false);
+    } catch (error) {
+      if (coachRequestIdRef.current !== requestId) return;
+
+      const serverMessage = getErrorMessage(error, "Please try again later.");
+      const message =
+        error?.status === 503
+          ? `AI Draft Coach is unavailable right now. ${serverMessage} Your draft is unchanged, and you can still post it.`
+          : `${serverMessage} Your draft is unchanged.`;
+
+      setCoachState({ status: "error", message });
     }
   }
 
-  // Submit question.
+  function toggleTipApplied(tipIndex) {
+    setCoachState((currentState) => {
+      if (currentState?.status !== "success") return currentState;
+
+      const appliedTips = new Set(currentState.appliedTips);
+      if (appliedTips.has(tipIndex)) {
+        appliedTips.delete(tipIndex);
+      } else {
+        appliedTips.add(tipIndex);
+      }
+
+      return { ...currentState, appliedTips: [...appliedTips] };
+    });
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
-
-    setError("");
-
-    if (!validateForm()) {
+    setShowValidationErrors(true);
+    const errors = getDraftErrors(draft);
+    if (Object.keys(errors).length > 0) {
+      focusFirstInvalidField(errors);
       return;
     }
+    if (submitLockRef.current) return;
 
+    submitLockRef.current = true;
+    coachRequestIdRef.current += 1;
+    setCoachState(null);
+    setSubmitError("");
     setIsSubmitting(true);
 
     try {
-      const result = await questionService.createQuestion({
-        title: formData.title.trim(),
-        content: formData.content.trim(),
+      const question = await questionService.createQuestion({
+        title: draft.title.trim(),
+        content: draft.content.trim(),
       });
+      const questionHash = question?.questionHash;
 
-      const responseData = result?.data ?? result;
-      const question = responseData?.question ?? responseData;
+      if (
+        typeof questionHash !== "string" ||
+        !QUESTION_HASH_PATTERN.test(questionHash)
+      ) {
+        setSubmitError(
+          "The server did not return a valid question link. Check Your Topics before retrying to avoid creating a duplicate.",
+        );
+        return;
+      }
 
-      // Save the created question identifier for the View Question button.
-      const questionHash =
-        question?.hash ??
-        question?.question_hash ??
-        question?.questionHash ??
-        question?.slug ??
-        question?.id ??
-        null;
-
-      setPublishedQuestion({
-        hash: questionHash,
-        title: formData.title.trim(),
+      setCreatedQuestion({
+        questionHash,
+        title: question.title || draft.title.trim(),
       });
-    } catch (err) {
-      setError(err.message || "Unable to publish your question.");
+    } catch (error) {
+      setSubmitError(
+        getErrorMessage(error, "Failed to post question. Please try again."),
+      );
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   }
 
-  // Reset the form to ask another question.
   function handleAskAnother() {
-    setFormData(INITIAL_FORM_DATA);
-    setFieldErrors({});
-    setError("");
-    setCoachFeedback(null);
-    setPublishedQuestion(null);
-
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
+    coachRequestIdRef.current += 1;
+    setDraft(EMPTY_DRAFT);
+    setShowValidationErrors(false);
+    setSubmitError("");
+    setCoachState(null);
+    setCreatedQuestion(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  // Navigate to the published question.
-  function handleViewQuestion() {
-    if (publishedQuestion?.hash) {
-      navigate(`/questions/${publishedQuestion.hash}`);
-    } else {
-      setError(
-        "Your question was published, but the server did not return its question ID or hash.",
-      );
-    }
-  }
+  if (createdQuestion) {
+    const questionUrl = `/question/${encodeURIComponent(
+      createdQuestion.questionHash,
+    )}`;
 
-  const isBusy = isSubmitting || isCoaching;
-
-  // Show the success screen after successful publication.
-  if (publishedQuestion) {
     return (
-      <main className={styles.page}>
-        <div className={styles.container}>
-          <section className={styles.publishedCard}>
-            <div className={styles.publishedIcon}>
-              <CheckCircle size={27} />
-            </div>
+      <div className={styles.postQuestion}>
+        <PostQuestionIntro />
 
-            <h1>Thread published</h1>
-
-            <p>
-              Your post is indexed for keyword search and embedding-based
-              similarity. Share the link in study groups, or stay on the thread
-              to answer follow-up questions from peers.
-            </p>
-
-            {error && (
-              <div className={styles.apiError} role="alert">
-                {error}
-              </div>
-            )}
-
-            <div className={styles.publishedActions}>
-              <button
-                type="button"
-                className={styles.backButton}
-                onClick={() => navigate("/dashboard")}
-              >
-                Back to Dashboard
-              </button>
-
-              <button
-                type="button"
-                className={styles.viewButton}
-                onClick={handleViewQuestion}
-              >
-                View Question
-              </button>
-
-              <button
-                type="button"
-                className={styles.askAnotherButton}
-                onClick={handleAskAnother}
-              >
-                Ask Another
-              </button>
-            </div>
-          </section>
-        </div>
-      </main>
+        <section
+          className={styles.postQuestion__success}
+          aria-labelledby="question-published-title"
+        >
+          <span className={styles.postQuestion__successIcon} aria-hidden>
+            <CheckCircle2 size={34} />
+          </span>
+          <h2
+            className={styles.postQuestion__successTitle}
+            id="question-published-title"
+          >
+            Thread published
+          </h2>
+          <p className={styles.postQuestion__successText}>
+            <strong>{createdQuestion.title}</strong> is posted and ready for
+            keyword search and embedding-based similarity. You can open the
+            thread or start another question.
+          </p>
+          <div className={styles.postQuestion__successActions}>
+            <Link
+              className={styles.postQuestion__dashboardLink}
+              to="/dashboard"
+            >
+              Back to Dashboard
+            </Link>
+            <Link className={styles.postQuestion__viewQuestion} to={questionUrl}>
+              View Question
+            </Link>
+            <button
+              className={styles.postQuestion__askAnother}
+              onClick={handleAskAnother}
+              type="button"
+            >
+              Ask Another
+            </button>
+          </div>
+        </section>
+      </div>
     );
   }
 
   return (
-    <main className={styles.page}>
-      <div className={styles.container}>
-        {/* Page heading */}
-        <div className={styles.pageHeading}>
-          <span className={styles.eyebrow}>ASK THE COMMUNITY</span>
+    <div className={styles.postQuestion}>
+      <PostQuestionIntro />
 
-          <h1>Publish to the forum</h1>
+      <section
+        className={styles.postQuestion__guidance}
+        aria-labelledby="question-writing-title"
+      >
+        <h2
+          className={styles.postQuestion__guidanceTitle}
+          id="question-writing-title"
+        >
+          Write questions people can answer in one pass
+        </h2>
+        <p className={styles.postQuestion__guidanceText}>
+          Mentors volunteer their time. Give them runnable context, expected vs
+          actual behavior, and a tight scope so they can reproduce the issue
+          without guessing your setup.
+        </p>
+        <h3 className={styles.postQuestion__checklistTitle}>
+          Checklist before you post
+        </h3>
+        <ul className={styles.postQuestion__checklist}>
+          <li>
+            <strong>Title as a headline</strong> that states the symptom and
+            tech stack (e.g., “React state resets after navigation”).
+          </li>
+          <li>
+            <strong>Repro steps</strong> numbered, with environment (OS,
+            browser, Node version) when it matters.
+          </li>
+          <li>
+            <strong>Minimal code</strong> in fenced markdown blocks; trim
+            unrelated lines so readers scan faster.
+          </li>
+          <li>
+            <strong>Exact errors</strong> copied verbatim, including stack trace
+            snippets when debugging backend routes.
+          </li>
+        </ul>
+        <h3 className={styles.postQuestion__checklistTitle}>
+          Validation rules (enforced by the form)
+        </h3>
+        <ul className={styles.postQuestion__checklist}>
+          <li>
+            <strong>Title length:</strong> Must be between {MIN_TITLE_LENGTH}{" "}
+            and {MAX_TITLE_LENGTH} characters.
+          </li>
+          <li>
+            <strong>Body length:</strong> Must contain a minimum of{" "}
+            {MIN_CONTENT_LENGTH} characters detailing your problem.
+          </li>
+          <li>
+            <strong>Single topic:</strong> Split unrelated bugs into separate
+            threads so search and embeddings stay precise.
+          </li>
+        </ul>
+      </section>
 
-          <p>
-            Public threads help the whole cohort. Write as if a classmate will
-            debug your issue tomorrow. They only know what you put on the page.
+      <section className={styles.postQuestion__formCard}>
+        {submitError && (
+          <p className={styles.postQuestion__submitError} role="alert">
+            {submitError}
           </p>
-        </div>
+        )}
 
-        {/* Writing instructions */}
-        <section className={styles.guidelines}>
-          <h2>Write questions people can answer in one pass</h2>
-
-          <p>
-            Mentors review title, time, OS, versions, commands, expected vs
-            actual behavior, and a last step so they can reproduce the issue
-            without guessing your setup.
-          </p>
-
-          <h3>Checklist before you post</h3>
-
-          <ul>
-            <li>
-              <strong>Title as a headline:</strong> state the symptom and tech
-              stack in one line.
-            </li>
-
-            <li>
-              <strong>Environment mentioned:</strong> OS, browser, Node version,
-              or framework.
-            </li>
-
-            <li>
-              <strong>Minimal code:</strong> include the smallest reproducible
-              example.
-            </li>
-
-            <li>
-              <strong>Exact errors:</strong> include verbatim, including stack
-              traces when debugging.
-            </li>
-          </ul>
-
-          <h3>Validation rules enforced by the form</h3>
-
-          <ul>
-            <li>
-              <strong>Title length:</strong> must be between 5 and 255
-              characters.
-            </li>
-
-            <li>
-              <strong>Body length:</strong> must contain a minimum of 10
-              characters detailing your problem.
-            </li>
-
-            <li>
-              <strong>Single topic:</strong> split unrelated topics into
-              separate threads to search and embed easily.
-            </li>
-          </ul>
-        </section>
-
-        {/* Question form */}
-        <form className={styles.form} onSubmit={handleSubmit} noValidate>
-          {/* Title */}
-          <div className={styles.formGroup}>
-            <label htmlFor="title">Title</label>
-
-            <p className={styles.fieldDescription}>
-              Be specific and imagine you're asking a question to another
+        <form
+          className={styles.postQuestion__form}
+          onSubmit={handleSubmit}
+          noValidate
+        >
+          <div className={styles.postQuestion__field}>
+            <label className={styles.postQuestion__label} htmlFor="question-title">
+              Title
+            </label>
+            <p className={styles.postQuestion__fieldHelp} id="title-help">
+              Be specific and imagine you&apos;re asking a question to another
               person.
             </p>
-
             <input
-              id="title"
-              name="title"
-              type="text"
-              value={formData.title}
-              onChange={handleChange}
-              onBlur={handleBlur}
-              maxLength={MAX_TITLE_LENGTH}
-              placeholder="Enter your question title..."
+              aria-describedby={
+                draftErrors.title ? "title-help title-error" : "title-help"
+              }
+              aria-invalid={Boolean(draftErrors.title)}
+              className={`${styles.postQuestion__input} ${
+                draftErrors.title ? styles["postQuestion__input--invalid"] : ""
+              }`}
               disabled={isBusy}
-              className={fieldErrors.title ? styles.invalidInput : ""}
-              aria-invalid={Boolean(fieldErrors.title)}
-              aria-describedby={fieldErrors.title ? "title-error" : undefined}
+              id="question-title"
+              maxLength={MAX_TITLE_LENGTH}
+              onChange={(event) => updateDraft("title", event.target.value)}
+              placeholder="e.g. How do I handle state management using Context API in React?"
+              ref={titleRef}
+              value={draft.title}
             />
-
-            {fieldErrors.title && (
-              <p className={styles.fieldError} id="title-error">
-                {fieldErrors.title}
+            {draftErrors.title && (
+              <p
+                className={styles.postQuestion__fieldError}
+                id="title-error"
+                role="alert"
+              >
+                {draftErrors.title}
               </p>
             )}
           </div>
 
-          {/* Content */}
-          <div className={styles.formGroup}>
-            <label htmlFor="content">
+          <div className={styles.postQuestion__field}>
+            <label
+              className={styles.postQuestion__label}
+              htmlFor="question-content"
+            >
               What are the details of your problem?
             </label>
-
-            <p className={styles.fieldDescription}>
-              Describe the problem and expected vs actual behavior. Minimum 10
-              characters.
+            <p className={styles.postQuestion__fieldHelp} id="content-help">
+              Introduce the problem and expand on what you put in the title.
+              Minimum {MIN_CONTENT_LENGTH} characters.
             </p>
-
             <div
-              className={`${styles.editor} ${
-                fieldErrors.content ? styles.invalidEditor : ""
+              className={`${styles.postQuestion__editor} ${
+                draftErrors.content
+                  ? styles["postQuestion__editor--invalid"]
+                  : ""
               }`}
             >
-              {/* Editor toolbar */}
-              <div className={styles.toolbar}>
-                <button
-                  type="button"
-                  aria-label="Bold"
-                  title="Bold formatting"
-                  disabled
+              <div className={styles.postQuestion__toolbar}>
+                <div
+                  className={styles.postQuestion__toolbarActions}
+                  role="group"
+                  aria-label="Markdown formatting"
                 >
-                  <Bold size={15} />
-                </button>
-
-                <button
-                  type="button"
-                  aria-label="Italic"
-                  title="Italic formatting"
-                  disabled
+                  <button
+                    aria-label="Bold selected text"
+                    className={styles.postQuestion__toolbarButton}
+                    disabled={isBusy}
+                    onClick={() => insertMarkdown("**")}
+                    title="Bold"
+                    type="button"
+                  >
+                    <Bold size={16} aria-hidden />
+                  </button>
+                  <button
+                    aria-label="Italicize selected text"
+                    className={styles.postQuestion__toolbarButton}
+                    disabled={isBusy}
+                    onClick={() => insertMarkdown("*")}
+                    title="Italic"
+                    type="button"
+                  >
+                    <Italic size={16} aria-hidden />
+                  </button>
+                  <button
+                    aria-label="Format selected text as code"
+                    className={styles.postQuestion__toolbarButton}
+                    disabled={isBusy}
+                    onClick={() => insertMarkdown("`")}
+                    title="Code"
+                    type="button"
+                  >
+                    <Code2 size={16} aria-hidden />
+                  </button>
+                  <button
+                    aria-label="Insert a Markdown link"
+                    className={styles.postQuestion__toolbarButton}
+                    disabled={isBusy}
+                    onClick={() => insertMarkdown("[", "](url)")}
+                    title="Link"
+                    type="button"
+                  >
+                    <Link2 size={16} aria-hidden />
+                  </button>
+                </div>
+                <span
+                  className={styles.postQuestion__characterCount}
+                  aria-live="polite"
                 >
-                  <Italic size={15} />
-                </button>
-
-                <button
-                  type="button"
-                  aria-label="Insert link"
-                  title="Insert link"
-                  disabled
-                >
-                  <LinkIcon size={15} />
-                </button>
-
-                <button
-                  type="button"
-                  aria-label="Insert list"
-                  title="Insert list"
-                  disabled
-                >
-                  <List size={15} />
-                </button>
+                  {draft.content.length} characters
+                </span>
               </div>
-
               <textarea
-                id="content"
-                name="content"
-                value={formData.content}
-                onChange={handleChange}
-                onBlur={handleBlur}
-                placeholder="Describe your problem here..."
-                rows={9}
-                disabled={isBusy}
-                aria-invalid={Boolean(fieldErrors.content)}
                 aria-describedby={
-                  fieldErrors.content ? "content-error" : undefined
+                  draftErrors.content
+                    ? "content-help content-error"
+                    : "content-help"
                 }
+                aria-invalid={Boolean(draftErrors.content)}
+                className={styles.postQuestion__textarea}
+                disabled={isBusy}
+                id="question-content"
+                onChange={(event) => updateDraft("content", event.target.value)}
+                placeholder="Include all the information someone would need to answer your question... You can use Markdown to format your code!"
+                ref={contentRef}
+                rows={10}
+                value={draft.content}
               />
-
-              <div className={styles.editorFooter}>
-                <span>{formData.content.trim().length} characters</span>
-              </div>
             </div>
-
-            {fieldErrors.content && (
-              <p className={styles.fieldError} id="content-error">
-                {fieldErrors.content}
+            {draftErrors.content && (
+              <p
+                className={styles.postQuestion__fieldError}
+                id="content-error"
+                role="alert"
+              >
+                {draftErrors.content}
               </p>
             )}
           </div>
 
-          {/* AI feedback button */}
-          <div className={styles.aiSection}>
+          <div className={styles.postQuestion__coach}>
             <button
-              type="button"
-              className={styles.aiButton}
-              onClick={handleGetFeedback}
+              className={styles.postQuestion__coachButton}
               disabled={isBusy}
+              onClick={handleDraftCoach}
+              type="button"
             >
               {isCoaching ? (
-                <>
-                  <LoaderCircle className={styles.spinner} size={15} />
-                  Getting suggestions...
-                </>
+                <LoaderCircle
+                  className={styles.postQuestion__spinner}
+                  size={16}
+                  aria-hidden
+                />
               ) : (
-                <>
-                  <Sparkles size={15} />
-                  AI suggestions
-                </>
+                <Sparkles size={16} aria-hidden />
               )}
+              {isCoaching ? "Reviewing draft..." : "AI suggestions"}
             </button>
-
-            <span>Suggestions only. You still choose what to post.</span>
+            <p className={styles.postQuestion__coachHint}>
+              Suggestions only. Your draft stays yours to edit and post.
+            </p>
           </div>
 
-          {/* AI feedback panel */}
-          {coachFeedback && (
-            <section className={styles.feedbackPanel}>
-              <h3>
-                <Sparkles size={17} />
-                AI Draft Coach
-              </h3>
+          {coachState?.status === "error" && (
+            <p className={styles.postQuestion__coachError} role="alert">
+              {coachState.message}
+            </p>
+          )}
 
-              <p>{coachFeedback.feedback}</p>
+          {/* One Draft Coach panel: suggestions never edit the draft automatically. */}
+          {coachState?.status === "success" && (
+            <section
+              className={styles.postQuestion__suggestions}
+              aria-labelledby="draft-coach-title"
+              aria-live="polite"
+            >
+              <h2
+                className={styles.postQuestion__suggestionsTitle}
+                id="draft-coach-title"
+              >
+                Draft Coach suggestions
+              </h2>
+              <p className={styles.postQuestion__suggestionsHelp}>
+                Review each tip, edit your draft yourself, and mark the ones
+                you choose to apply. Your draft was not changed automatically.
+              </p>
+              <ul className={styles.postQuestion__suggestionList}>
+                {coachState.tips.map((tip, index) => {
+                  const isApplied = coachState.appliedTips.includes(index);
 
-              {coachFeedback.tips.length > 0 && (
-                <ul>
-                  {coachFeedback.tips.map((tip, index) => (
-                    <li key={index}>
-                      {typeof tip === "string"
-                        ? tip
-                        : tip?.suggestion ||
-                          tip?.description ||
-                          tip?.message ||
-                          tip?.title ||
-                          JSON.stringify(tip)}
+                  return (
+                    <li
+                      className={styles.postQuestion__suggestion}
+                      key={`${index}-${tip}`}
+                    >
+                      <span>{tip}</span>
+                      <button
+                        aria-pressed={isApplied}
+                        className={`${styles.postQuestion__applyTip} ${
+                          isApplied
+                            ? styles["postQuestion__applyTip--applied"]
+                            : ""
+                        }`}
+                        onClick={() => toggleTipApplied(index)}
+                        type="button"
+                      >
+                        {isApplied ? "Applied" : "Mark applied"}
+                      </button>
                     </li>
-                  ))}
-                </ul>
-              )}
+                  );
+                })}
+              </ul>
             </section>
           )}
 
-          {/* API error */}
-          {error && (
-            <div className={styles.apiError} role="alert">
-              {error}
-            </div>
-          )}
-
-          {/* Form actions */}
-          <div className={styles.actions}>
+          <div className={styles.postQuestion__formActions}>
             <button
-              type="button"
-              className={styles.cancelButton}
-              onClick={() => navigate("/dashboard")}
+              className={styles.postQuestion__cancel}
               disabled={isBusy}
+              onClick={() => navigate("/dashboard")}
+              type="button"
             >
               Cancel
             </button>
-
             <button
-              type="submit"
-              className={styles.submitButton}
+              className={styles.postQuestion__submit}
               disabled={isBusy}
+              type="submit"
             >
               {isSubmitting ? (
                 <>
-                  <LoaderCircle className={styles.spinner} size={15} />
-                  Publishing...
+                  <LoaderCircle
+                    className={styles.postQuestion__spinner}
+                    size={16}
+                    aria-hidden
+                  />
+                  Posting...
                 </>
               ) : (
                 <>
                   Post Question
-                  <Send size={15} />
+                  <Send size={16} aria-hidden />
                 </>
               )}
             </button>
           </div>
         </form>
-      </div>
-    </main>
+      </section>
+    </div>
   );
 }
-
-export default PostQuestion;

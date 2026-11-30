@@ -1,75 +1,74 @@
-import express from "express";
-import { authenticateUser } from "../../../middleware/authentication.js";
-import { validationErrorHandler } from "../../../middleware/validation-handler.js";
+import express from 'express';
+import { authenticateUser } from '../../../middleware/authentication.js';
 import {
+  createQuestionController,
   getQuestionsController,
   getSingleQuestionController,
-} from "../controller/question.controller.js";
+  searchQuestionsSemanticController,
+  getSimilarQuestionsController,
+  generateQuestionDraftCoachController,
+  assessAnswerAgainstQuestionController,
+} from '../controller/question.controller.js';
 import {
+  createQuestionValidation,
   getQuestionsValidation,
   getSingleQuestionValidation,
-} from "../validations/question.validation.js";
-
-
+  searchQuestionsSemanticValidation,
+  getSimilarQuestionsValidation,
+  generateQuestionDraftCoachValidation,
+  assessAnswerAgainstQuestionValidation,
+} from '../validations/question.validation.js';
 
 const router = express.Router();
 
-/**
- * All question routes require authentication.
- */
-router.use(authenticateUser);
-/**
- * @route GET /api/questions
- * @desc List questions with optional keyword and author filters
- * @access Protected
- */
-
-router.get(
-  '/',
-  getQuestionsValidation,
-  validationErrorHandler,
-  getQuestionsController,
-);
-/**
- * @route GET /api/questions/:questionHash
- * @desc Get single question details with all associated answers
- * @access Protected
- */
-router.get(
-  '/:questionHash',
-  getSingleQuestionValidation,
-  validationErrorHandler,
-  getSingleQuestionController,
-);
-export default router;
-
-// murad 
-
-const {
-  searchQuestionsSemanticController,
-  getSimilarQuestionsController,
-} = require('../controllers/question.controller');
-const {
-  searchQuestionsSemanticValidation,
-  getSimilarQuestionsValidation,
-} = require('../validations/question.validation');
-const { authenticateToken } = require('../middlewares/auth.middleware');
-const validate = require('../middlewares/validate.middleware');
-
-// GET /api/questions/search
+// Specific routes first
 router.get(
   '/search',
-  authenticateToken,
-  validate(searchQuestionsSemanticValidation),
+  authenticateUser,
+  searchQuestionsSemanticValidation,
   searchQuestionsSemanticController
 );
 
-// GET /api/questions/:questionHash/similar
+router.post(
+  '/draft-coach',
+  authenticateUser,
+  generateQuestionDraftCoachValidation,
+  generateQuestionDraftCoachController
+);
+
+router.get(
+  '/',
+  authenticateUser,
+  getQuestionsValidation,
+  getQuestionsController
+);
+
+router.post(
+  '/',
+  authenticateUser,
+  createQuestionValidation,
+  createQuestionController
+);
+
 router.get(
   '/:questionHash/similar',
-  authenticateToken,
-  validate(getSimilarQuestionsValidation),
+  authenticateUser,
+  getSimilarQuestionsValidation,
   getSimilarQuestionsController
 );
 
-module.exports = router;
+router.post(
+  '/:questionHash/answer-fit',
+  authenticateUser,
+  assessAnswerAgainstQuestionValidation,
+  assessAnswerAgainstQuestionController
+);
+
+router.get(
+  '/:questionHash',
+  authenticateUser,
+  getSingleQuestionValidation,
+  getSingleQuestionController
+);
+
+export default router;

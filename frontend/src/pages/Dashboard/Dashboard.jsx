@@ -12,43 +12,33 @@ import {
   useState,
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import {
-  BookOpen,
-  Clock,
-  Library,
-  MessageCircle,
-  MessageSquare,
-  MessagesSquare,
-  PenSquare,
-  UserRound,
-} from "lucide-react";
+import { BookOpen, Library, MessageSquare, PenSquare } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { questionService } from "../../services/question/question.service";
 import { isAuthoredByUser, timeAgo } from "../../lib/utils";
 import ui from "../../styles/pageStates.module.css";
 import styles from "./Dashboard.module.css";
 
+/** Forum shortcuts shown above the feed statistics (paths must match `App.jsx`). */
 const QUICK_ACTIONS = [
   {
     to: "/questions/ask",
     icon: PenSquare,
-    label: "New question",
-    value: "Ask",
-    foot: "Share context and what you tried",
+    title: "New question",
+    description: "Share context, errors, and what you already tried",
   },
   {
     to: "/my-questions",
     icon: Library,
-    label: "Your topics",
-    value: "Browse",
-    foot: "Threads you authored",
+    title: "Your topics",
+    description: "Filtered list of threads you authored",
   },
   {
     to: "/rag-documents",
     icon: BookOpen,
-    label: "Knowledge base",
-    value: "Explore",
-    foot: "Library, uploads and context",
+    title: "Knowledge base",
+    description:
+      "Course library, uploads, and retrieval-backed context for threads",
   },
 ];
 
@@ -78,7 +68,7 @@ function QuestionCard({ question, isMine }) {
   return (
     <li>
       <Link
-        to={`/questions/${question.questionHash}`}
+        to={`/question/${encodeURIComponent(question.questionHash)}`}
         className={`${styles.card} ${isMine ? styles["card--mine"] : ""}`}
       >
         <span
@@ -196,39 +186,12 @@ export default function Dashboard() {
     [questions, user],
   );
 
-  const pct = (n) =>
-    stats.questions ? Math.round((n / stats.questions) * 100) : 0;
-  const statCards = [
-    {
-      label: "Questions",
-      value: stats.questions,
-      icon: MessagesSquare,
-      foot: stats.questions - stats.unanswered,
-      footText: "answered",
-    },
-    {
-      label: "Replies",
-      value: stats.replies,
-      icon: MessageCircle,
-      foot: stats.questions
-        ? (stats.replies / stats.questions).toFixed(1)
-        : "0.0",
-      footText: "per thread",
-    },
-    {
-      label: "Unanswered",
-      value: stats.unanswered,
-      icon: Clock,
-      foot: `${pct(stats.unanswered)}%`,
-      footText: "still need an answer",
-    },
-    {
-      label: "Yours",
-      value: stats.yours,
-      icon: UserRound,
-      foot: `${pct(stats.yours)}%`,
-      footText: "of this feed",
-    },
+  // Computed from the questions the API returned for this feed (no fixed numbers).
+  const statTiles = [
+    { label: "Questions", value: stats.questions },
+    { label: "Replies", value: stats.replies },
+    { label: "Unanswered", value: stats.unanswered },
+    { label: "Yours", value: stats.yours },
   ];
 
   const firstName = user?.firstName?.trim();
@@ -302,35 +265,36 @@ export default function Dashboard() {
           above works from any page once you are back on Home.
         </p>
 
-        <div className={styles.actions}>
-          {QUICK_ACTIONS.map(({ to, icon, label, value, foot }) => (
+        {/* 1. Forum shortcuts, always first. */}
+        <nav className={styles.shortcuts} aria-label="Forum actions">
+          {QUICK_ACTIONS.map(({ to, icon, title, description }) => (
             <Link
               key={to}
               to={to}
-              className={`${styles.stat} ${styles.statLink} ${styles.glass} ${
-                styles.glassInteractive
-              } ${popped === to ? styles.popped : ""}`}
+              className={`${styles.shortcut} ${
+                popped === to ? styles.popped : ""
+              }`}
               onClick={(e) => handleActionClick(e, to, to)}
               onAnimationEnd={endPop}
             >
-              <span className={styles.stat__icon} aria-hidden>
+              <span className={styles.shortcut__icon} aria-hidden>
                 {createElement(icon, { size: 20 })}
               </span>
-              <span className={styles.stat__main}>
-                <span className={styles.stat__label}>{label}</span>
-                <strong className={styles.stat__value}>{value}</strong>
-              </span>
-              <span className={styles.stat__foot} title={foot}>
-                {foot}
+              <span className={styles.shortcut__copy}>
+                <span className={styles.shortcut__title}>{title}</span>
+                <span className={styles.shortcut__description}>
+                  {description}
+                </span>
               </span>
             </Link>
           ))}
-        </div>
+        </nav>
 
+        {/* 2. Feed statistics below the shortcuts (hidden while searching). */}
         {!isSearching &&
           (isLoading
             ? !error && (
-                <p className={styles.hero__note}>
+                <p className={styles.hero__note} role="status">
                   Loading snapshot for the list below...
                 </p>
               )
@@ -340,31 +304,20 @@ export default function Dashboard() {
                     Figures below describe the newest threads in this feed (up
                     to 100 from the API).
                   </p>
-                  <ul className={styles.stats}>
-                    {statCards.map(({ label, value, icon, foot, footText }) => (
-                      <li
+                  <dl className={styles.stats} data-home-stats>
+                    {statTiles.map(({ label, value }) => (
+                      <div
+                        className={styles.stat}
                         key={label}
-                        className={`${styles.stat} ${styles.glass} ${
-                          popped === label ? styles.popped : ""
-                        }`}
-                        onClick={() => pop(label)}
-                        onAnimationEnd={endPop}
+                        data-stat={label}
                       >
-                        <span className={styles.stat__icon} aria-hidden>
-                          {createElement(icon, { size: 20 })}
-                        </span>
-                        <span className={styles.stat__main}>
-                          <span className={styles.stat__label}>{label}</span>
-                          <strong className={styles.stat__value}>
-                            {value}
-                          </strong>
-                        </span>
-                        <span className={styles.stat__foot}>
-                          {foot} {footText}
-                        </span>
-                      </li>
+                        <dt className={styles.stat__label}>{label}</dt>
+                        <dd className={styles.stat__value} data-stat-value>
+                          {value}
+                        </dd>
+                      </div>
                     ))}
-                  </ul>
+                  </dl>
                 </div>
               ))}
       </section>
