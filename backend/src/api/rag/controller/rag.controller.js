@@ -98,7 +98,13 @@ export const queryDocumentController = async (req, res, next) => {
       userId,
       query,
     });
-    
+
+     res.status(StatusCodes.OK).json({
+      success: true,
+      message: 'Answer and citations',
+      data,
+    });
+
   } catch (error) {
     next(error);
   }
