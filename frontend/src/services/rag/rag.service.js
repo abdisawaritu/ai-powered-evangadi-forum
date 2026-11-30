@@ -1,205 +1,140 @@
 import { apiClient } from "../core/api.client.js";
 
 /**
- * Reads the backend error message from a failed request. With
- * `responseType: "blob"` the error body is a Blob, so it is read as text and
- * parsed as JSON first.
- * @param {unknown} error
- * @param {string} fallback Message used when the server gives none.
- * @returns {Promise<Error>}
- */
-async function handleRagError(error, fallback) {
-  if (!error.response) {
-    if (error.code === "ECONNABORTED") {
-      return new Error("Request timed out. Please try again.");
-    }
-    return new Error(
-      "Unable to connect to server. Please check your internet connection.",
-    );
-  }
-
-  let body = error.response.data;
-  if (body instanceof Blob) {
-    try {
-      body = JSON.parse(await body.text());
-    } catch {
-      body = null;
-    }
-  }
-
-  const normalizedError = new Error(body?.msg || body?.message || fallback);
-  normalizedError.status = error.response.status;
-  return normalizedError;
-}
-
-/**
- * Downloads a document's PDF with the auth header and returns a blob URL for
- * an iframe. The endpoint needs the Bearer token, so the iframe cannot load it
- * directly.
+ * RAG (Knowledge Base) API — the seven endpoints under /api/rag/documents.
+ * Contract: backend/docs/RAG_API_FRONTEND_INTEGRATION.md.
  *
- * The caller owns the returned URL and must call `URL.revokeObjectURL(url)`
- * when it is no longer shown.
- * @param {number|string} documentId
- * @returns {Promise<string>} Object URL of the PDF.
+ * Authentication comes from `apiClient` (Bearer token interceptor, 401 → /auth).
+ * Request timeouts below override the client's 10 s default where the backend
+ * does slow work (PDF processing, Gemini calls, PDF download).
  */
-async function fetchPdfObjectUrl(documentId) {
+export const RAG_UPLOAD_TIMEOUT_MS = 120_000; // extract + chunk + embed in-request
+export const RAG_QUERY_TIMEOUT_MS = 60_000; // Gemini answer generation
+export const RAG_SEARCH_TIMEOUT_MS = 30_000; // Gemini query embedding
+export const RAG_FILE_TIMEOUT_MS = 60_000; // PDF download (up to 10 MB)
+
+const BASE_PATH = "/api/rag/documents";
+
+const documentPath = (id) => `${BASE_PATH}/${encodeURIComponent(id)}`;
+
+/**
+ * For `responseType: "blob"` requests, axios also delivers error bodies as a
+ * Blob. Replace it with the parsed JSON (`{ msg }`) so callers can read
+ * `error.response.data.msg` exactly like for every other request.
+ * @param {unknown} error
+ * @returns {Promise<unknown>} the same error object
+ */
+async function parseBlobErrorBody(error) {
+  const data = error?.response?.data;
+  if (typeof Blob === "undefined" || !(data instanceof Blob)) return error;
   try {
-    const response = await apiClient.get(
-      `/api/rag/documents/${documentId}/file`,
-      { responseType: "blob", timeout: 30000 },
-    );
-    const pdf = new Blob([response.data], { type: "application/pdf" });
-    return URL.createObjectURL(pdf);
+    const text = await data.text();
+    error.response.data = text ? JSON.parse(text) : {};
+  } catch {
+    error.response.data = {};
+  }
+  return error;
+}
+
+/** GET /api/rag/documents → `{ success, message, data: Document[] }` (newest first). */
+async function getDocuments() {
+  const response = await apiClient.get(BASE_PATH);
+  return response.data;
+}
+
+/** GET /api/rag/documents/:id → `{ success, message, data: Document }`. */
+async function getDocument(id) {
+  const response = await apiClient.get(documentPath(id));
+  return response.data;
+}
+
+/**
+ * POST /api/rag/documents (multipart, field `file`) → 201
+ * `{ success, message, data: Document }` with `data.status` "ready" or "failed".
+ * @param {File} file a PDF (≤ 10 MB, validated by the server)
+ */
+async function uploadDocument(file) {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await apiClient.post(BASE_PATH, form, {
+    // Must override the client's JSON default: with "application/json" axios
+    // would serialise the FormData to JSON. With this value axios sends real
+    // multipart data and adds the boundary itself.
+    headers: { "Content-Type": "multipart/form-data" },
+    timeout: RAG_UPLOAD_TIMEOUT_MS,
+  });
+  return response.data;
+}
+
+/**
+ * GET /api/rag/documents/:id/search?query=&k= →
+ * `{ success, message, data: { query, results: [{ chunk_id, chunk_index, score, excerpt, page_start, page_end }] } }`.
+ * @param {number|string} id
+ * @param {string} query 1–2000 characters
+ * @param {number} [k] 1–20; omitted → server default (5)
+ */
+async function searchDocument(id, query, k) {
+  const response = await apiClient.get(`${documentPath(id)}/search`, {
+    params: { query, k },
+    timeout: RAG_SEARCH_TIMEOUT_MS,
+  });
+  return response.data;
+}
+
+/**
+ * POST /api/rag/documents/:id/query `{ query }` →
+ * `{ success, message, data: { answer, citations: [{ ref, chunk_index, chunk_id, page_start, page_end }], chunks_used } }`.
+ * @param {number|string} id
+ * @param {string} query 1–2000 characters
+ */
+async function queryDocument(id, query) {
+  const response = await apiClient.post(
+    `${documentPath(id)}/query`,
+    { query },
+    { timeout: RAG_QUERY_TIMEOUT_MS },
+  );
+  return response.data;
+}
+
+/**
+ * GET /api/rag/documents/:id/file → the PDF as a Blob (application/pdf).
+ * Use with `URL.createObjectURL(blob)`; revoke the URL when done.
+ * On failure the axios error is rethrown with `error.response.data` parsed to
+ * `{ msg }` (e.g. "Document file not found").
+ * @param {number|string} id
+ * @param {{ signal?: AbortSignal }} [options] cancel when the selection changes
+ * @returns {Promise<Blob>}
+ */
+async function getDocumentFile(id, { signal } = {}) {
+  try {
+    const response = await apiClient.get(`${documentPath(id)}/file`, {
+      responseType: "blob",
+      timeout: RAG_FILE_TIMEOUT_MS,
+      signal,
+    });
+    return response.data;
   } catch (error) {
-    throw await handleRagError(error, "Could not load the PDF preview.");
+    throw await parseBlobErrorBody(error);
   }
 }
 
-export const ragService = { fetchPdfObjectUrl };
-export { fetchPdfObjectUrl };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-const normalizeDocument = (document) => ({
-  documentId: document.document_id ?? document.documentId ?? document.id,
-  title: document.title,
-  mimeType: document.mime_type ?? document.mimeType,
-  byteSize: Number(document.byte_size ?? document.byteSize ?? 0),
-  status: String(document.status || "").toLowerCase(),
-  errorMessage: document.error_message ?? document.errorMessage ?? null,
-  createdAt: document.created_at ?? document.createdAt,
-  updatedAt: document.updated_at ?? document.updatedAt,
-});
-
-export const documentLibraryService = {
-  async listDocuments() {
-    const response = await apiClient.get("/api/rag/documents");
-    return (response.data.data ?? []).map(normalizeDocument);
-  },
-
-  async uploadPdf(file) {
-    const formData = new FormData();
-    formData.append("file", file);
-    const response = await apiClient.post("/api/rag/documents", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-      timeout: 120000,
-    });
-    return normalizeDocument(response.data.data);
-  },
-
-  async deleteDocument(documentId) {
-    await apiClient.delete(
-      `/api/rag/documents/${encodeURIComponent(documentId)}`,
-    );
-  },
-import { apiClient } from "../core/api.client.js";
-
-// ============================================
-// PERSON 3: SEMANTIC SEARCH AND ASK WITH AI
-// ============================================
+/** DELETE /api/rag/documents/:id → `{ success, message, data: { id } }`. */
+async function deleteDocument(id) {
+  const response = await apiClient.delete(documentPath(id));
+  return response.data;
+}
 
 /**
- * Retrieve semantically relevant passages
- * from the selected PDF document.
+ * RAG API methods return the backend JSON envelope unchanged (the file method
+ * returns the Blob). Failed requests reject with the original Axios error,
+ * including status and response.
  */
-export const searchInDocument = async (
-  documentId,
-  query,
-  signal
-) => {
-  const response = await apiClient.get(
-    `/api/rag/documents/${documentId}/search`,
-    {
-      params: {
-        query: query.trim(),
-        k: 5,
-      },
-      timeout: 30000,
-      signal,
-    }
-  );
-
-  return response.data.data;
-};
-
-/**
- * Generate an AI answer grounded in the
- * selected PDF document.
- */
-export const queryDocument = async (
-  documentId,
-  query,
-  signal
-) => {
-  const response = await apiClient.post(
-    `/api/rag/documents/${documentId}/query`,
-    {
-      query: query.trim(),
-    },
-    {
-      timeout: 60000,
-      signal,
-    }
-  );
-
-  return response.data.data;
+export const ragService = {
+  getDocuments,
+  getDocument,
+  uploadDocument,
+  searchDocument,
+  queryDocument,
+  getDocumentFile,
+  deleteDocument,
 };
