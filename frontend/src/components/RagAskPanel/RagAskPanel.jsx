@@ -33,9 +33,9 @@ function formatPageRange(start, end) {
  * "Ask with AI" section of the Knowledge Base workspace (designs:
  * rag-preview-loading, rag-ask-error). Calls POST /query and renders
  * `data.answer` with RagAnswerBody plus one chip per `data.citations[]`
- * entry ({ ref, chunk_index, chunk_id, page_start, page_end }). The `[n]`
- * markers in the answer refer to `ref`. Clicking a chip asks the reader to
- * open `page_start`.
+ * entry ({ ref, chunk_index, chunk_id, page_start, page_end, page? }). The
+ * `[n]` markers in the answer refer to `ref`. Clicking a chip asks the reader
+ * to open `page` (the page holding the cited text), else `page_start`.
  *
  * @param {{
  *   document: { document_id: number, title: string },
@@ -185,8 +185,10 @@ export default function RagAskPanel({ document, onOpenPage }) {
                         <button
                           type="button"
                           className={`${styles.ragAsk__chip} ${styles["ragAsk__chip--link"]}`}
-                          onClick={() => onOpenPage(citation.page_start)}
-                          title={`Open page ${citation.page_start} in the reader`}
+                          onClick={() =>
+                            onOpenPage(citation.page ?? citation.page_start)
+                          }
+                          title={`Open page ${citation.page ?? citation.page_start} in the reader`}
                         >
                           <FileText size={13} aria-hidden />[{citation.ref}]{" "}
                           {pages}

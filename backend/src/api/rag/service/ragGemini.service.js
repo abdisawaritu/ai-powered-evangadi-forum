@@ -143,8 +143,9 @@ export async function embedSearchQuery(
 // Same text model setting (and default) as the Milestone 2 AI features.
 const GEMINI_TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || 'gemini-3.8-flash';
 const GEMINI_TEXT_TIMEOUT_MS = 55_000;
-const RAG_ANSWER_MAX_OUTPUT_TOKENS = 1024;
+const RAG_ANSWER_MAX_OUTPUT_TOKENS = 1536;
 const RAG_ANSWER_MAX_CHARS = 6000;
+const RAG_QUOTE_MAX_CHARS = 500;
 
 /** Structured reply Gemini must return. */
 const RAG_ANSWER_SCHEMA = {
@@ -153,8 +154,17 @@ const RAG_ANSWER_SCHEMA = {
     answer: { type: Type.STRING },
     found: { type: Type.BOOLEAN },
     citations: { type: Type.ARRAY, items: { type: Type.INTEGER } },
+    // Supporting text per citation; used to find the exact page it is on.
+    quotes: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: { ref: { type: Type.INTEGER }, quote: { type: Type.STRING } },
+        required: ['ref', 'quote'],
+      },
+    },
   },
-  required: ['answer', 'found', 'citations'],
+  required: ['answer', 'found', 'citations', 'quotes'],
 };
 
 /** Grounding rules (system instruction, kept apart from the untrusted text). */
@@ -167,8 +177,9 @@ Rules:
 4. When you answer, cite the excerpts you used with markers like [1] or [2] in the answer text, and list the same numbers in "citations".
 5. State what the document says explicitly as fact. If you draw a conclusion that is not stated word for word, label it clearly (for example "The document suggests ..."), and never present an assumption as fact.
 6. Be concise and answer in the language of the question.
+7. For every number in "citations", add one entry to "quotes": the same number as "ref", and as "quote" a short passage (at most 20 words) copied character for character from that excerpt, in the excerpt's own language, containing the specific fact you used. Do not quote a heading or surrounding text instead of the fact. When "found" is false, set "quotes" to [].
 
-Reply with JSON only: {"answer": string, "found": boolean, "citations": number[]}.`;
+Reply with JSON only: {"answer": string, "found": boolean, "citations": number[], "quotes": [{"ref": number, "quote": string}]}.`;
 
 /** Neutralise markup so excerpt text cannot close or fake the data blocks. */
 const escapeForPrompt = (value) =>
@@ -255,7 +266,8 @@ const INVALID_ANSWER_MESSAGE = 'Gemini returned an invalid answer. Please try ag
  * @param {Array<{ chunk_index: number, page_start: number|null, page_end: number|null, excerpt: string }>} chunks
  *   excerpts in prompt order (ref 1 = chunks[0])
  * @param {{ generateJson?: Function }} [options] test seam
- * @returns {Promise<{ answer: string, found: boolean, refs: number[] }>}
+ * @returns {Promise<{ answer: string, found: boolean, refs: number[], quotes?: Array<{ ref: number, quote: string }> }>}
+ *   `quotes` is present only when Gemini gave usable text for a cited excerpt.
  * @throws {ServiceUnavailableError} Gemini failure or an unusable reply
  */
 export async function answerFromRagChunksService(
@@ -305,5 +317,19 @@ export async function answerFromRagChunksService(
         .sort((a, b) => a - b)
     : [];
 
-  return { answer, found: parsed.found, refs };
+  // Quotes are optional extra evidence: bad entries are dropped, never fatal.
+  const quotes = (Array.isArray(parsed.quotes) ? parsed.quotes : []).filter(
+    (item) =>
+      refs.includes(item?.ref) &&
+      typeof item.quote === 'string' &&
+      item.quote.trim() &&
+      item.quote.length <= RAG_QUOTE_MAX_CHARS,
+  );
+
+  return {
+    answer,
+    found: parsed.found,
+    refs,
+    ...(quotes.length > 0 && { quotes: quotes.map(({ ref, quote }) => ({ ref, quote })) }),
+  };
 }
