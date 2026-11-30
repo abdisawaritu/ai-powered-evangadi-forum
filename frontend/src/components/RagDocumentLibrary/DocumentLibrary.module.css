@@ -1,0 +1,350 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+.intro {
+  padding: 1.55rem 2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.eyebrow {
+  display: block;
+  margin-bottom: 0.45rem;
+  color: var(--primary-dark);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.intro h1 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: clamp(1.55rem, 3vw, 2rem);
+}
+
+.intro p {
+  max-width: 44rem;
+  margin: 0.5rem 0 0;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.errorBanner {
+  padding: 0.65rem 0.8rem;
+  border: 1px solid #fecdca;
+  border-radius: var(--radius-md);
+  color: var(--error);
+  background: var(--error-light);
+  font-size: 0.78rem;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1.25rem;
+}
+
+.library,
+.reader {
+  min-width: 0;
+  padding: 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.libraryHeading h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+
+.libraryHeading p {
+  margin: 0.2rem 0 0;
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+}
+
+.uploader {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px dashed var(--border-hover);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--surface-container-low), var(--surface));
+}
+
+.uploader > p {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.fileInput:focus-visible + .actions .chooseButton {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.chooseButton,
+.uploadButton {
+  display: inline-flex;
+  min-height: 2.4rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chooseButton {
+  border: 1px solid var(--border-hover);
+  color: var(--text-secondary);
+  background: var(--surface);
+}
+
+.chooseButton:hover {
+  background: var(--surface-hover);
+}
+
+.uploadButton {
+  border: 0;
+  color: #fff;
+  background: var(--primary);
+}
+
+.uploadButton:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.uploadButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.selectedFileBox {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  background: var(--surface);
+  font-size: 0.75rem;
+}
+
+.selectedFileBox svg {
+  flex: 0 0 auto;
+  color: var(--primary-dark);
+}
+
+.selectedFileName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileSize {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 0.68rem;
+}
+
+.noFile {
+  color: var(--text-placeholder);
+  font-size: 0.72rem;
+  font-style: italic;
+}
+
+.libraryState {
+  margin: 0;
+  padding: 0.4rem 0;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.documentRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-container-low);
+}
+
+.active {
+  border-color: var(--primary);
+  border-left: 3px solid var(--primary);
+  background: var(--surface);
+}
+
+.documentSelect {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.documentSelect:focus-visible,
+.deleteButton:focus-visible,
+.uploadButton:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.documentTitle {
+  width: 100%;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+  background: var(--surface-container-high);
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.status_ready {
+  color: #067647;
+  background: #d1fadf;
+}
+
+.status_processing,
+.status_pending {
+  color: #93370d;
+  background: #fef0c7;
+}
+
+.status_failed {
+  color: #b42318;
+  background: #fee4e2;
+}
+
+.failureDetails {
+  color: var(--error);
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+.deleteButton {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 2rem;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  color: #d92d20;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.deleteButton:hover:not(:disabled) {
+  background: #fef3f2;
+}
+
+.deleteButton:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.spinner {
+  animation: spin 1s linear infinite;
+}
+
+.reader {
+  min-height: 12rem;
+}
+
+.emptyReader {
+  display: grid;
+  min-height: 9rem;
+  place-items: center;
+  padding: 1.4rem;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--surface-container-low);
+  text-align: center;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 850px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .intro {
+    padding: 1.1rem;
+  }
+
+  .library,
+  .reader {
+    padding: 0.9rem;
+  }
+}

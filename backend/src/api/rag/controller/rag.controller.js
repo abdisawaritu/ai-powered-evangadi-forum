@@ -1,4 +1,8 @@
 import { createDocumentFromUploadService, listDocumentsForUserService } from "../service/rag.service.js";
+import {
+  createDocumentFromUploadService,
+  getDocumentMetadataService,
+} from "../service/rag.service.js";
 
 export const createDocumentController = async (req, res, next) => {
   try {
@@ -9,7 +13,7 @@ export const createDocumentController = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      message: "Document uploaded. processing is pending.",
+      message: "Document uploaded and processed successfully.",
       data: document,
     });
   } catch (error) {
@@ -30,3 +34,19 @@ export const listDocumentsController = async (req, res, next) => {
     next(error)
   }
 }
+export const getDocumentMetadataController = async (req, res, next) => {
+  try {
+    const metadata = await getDocumentMetadataService(
+      req.user.id,
+      Number(req.params.documentId),
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Document metadata fetched successfully.",
+      data: metadata,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
