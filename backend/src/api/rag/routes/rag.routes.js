@@ -46,4 +46,56 @@ router.get(
   getDocumentMetadataController,
 );
 
+
+// delete rag document
+
+import { authenticateUser } from "../../../middleware/authentication.js";
+import { validationErrorHandler } from "../../../middleware/validation-handler.js";
+import { createDocumentMulterErrorHandler } from "../rag.upload.config.js";
+import {
+  searchDocumentController,
+  createDocumentController,
+  listDocumentsController,
+  getDocumentMetadataController,
+  deleteDocumentController,
+} from "../controller/rag.controller.js";
+import {
+  getDocumentMetadataValidation,
+  deleteDocumentValidation,
+} from "../validations/rag.validation.js";
+import { searchDocumentValidations } from "../validations/rag.validations.js";
+
+const router = express.Router();
+
+// GET /api/rag/documents/:documentID/search?q=...&limit=...
+router.get(
+  "/documents/:documentID/search",
+  searchDocumentValidations,
+  validationErrorHandler,
+  searchDocumentController,
+);
+
+router.post(
+  "/documents",
+  authenticateUser,
+  createDocumentMulterErrorHandler,
+  createDocumentController,
+);
+
+router.get("/documents", authenticateUser, listDocumentsController);
+
+router.get(
+  "/documents/:documentId/metadata",
+  authenticateUser,
+  getDocumentMetadataValidation,
+  getDocumentMetadataController,
+);
+
+router.delete(
+  "/documents/:documentId",
+  authenticateUser,
+  deleteDocumentValidation,
+  deleteDocumentController,
+);
+
 export default router;

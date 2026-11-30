@@ -55,7 +55,14 @@ async function fetchPdfObjectUrl(documentId) {
   }
 }
 
-export const ragService = { fetchPdfObjectUrl };
+// delete rag document
+    async deleteDocument(documentId) {
+    await apiClient.delete(
+      `/api/rag/documents/${encodeURIComponent(documentId)}`,
+    );
+  },
+};
+export const ragService = { fetchPdfObjectUrl, deleteDocument };
 export { fetchPdfObjectUrl };
 
 
