@@ -375,3 +375,68 @@ export const getDocumentMetadataService = async (userId, documentId) => {
     updatedAt: document.updated_at,
   };
 };
+
+// delete rag document
+const getUploadRoot = () =>
+  path.resolve(process.env.RAG_UPLOAD_DIR || "uploads/rag");
+
+/**
+ * Deletes an uploaded RAG document owned by the user, cascading chunk and
+ * vector rows via foreign keys and removing the stored PDF file from disk.
+ *
+ * @param {number} userId
+ * @param {number} documentId
+ */
+export const deleteDocumentService = async (userId, documentId) => {
+  const documents = await safeExecute(
+    `SELECT
+      document_id,
+      user_id,
+      title,
+      storage_path
+    FROM documents
+    WHERE document_id = ? AND user_id = ?
+    LIMIT 1`,
+    [documentId, userId],
+  );
+
+  const document = documents[0];
+  if (!document) {
+    throw new NotFoundError("RAG document not found.");
+  }
+
+  const result = await safeExecute(
+    `DELETE FROM documents
+     WHERE document_id = ? AND user_id = ?`,
+    [documentId, userId],
+  );
+
+  if (!result?.affectedRows) {
+    throw new NotFoundError("RAG document not found.");
+  }
+
+  if (document.storage_path) {
+    const root = getUploadRoot();
+    const absolutePath = path.resolve(root, document.storage_path);
+    const relativePath = path.relative(root, absolutePath);
+    const isInsideUploadRoot =
+      Boolean(relativePath) &&
+      !relativePath.startsWith("..") &&
+      !path.isAbsolute(relativePath);
+
+    if (isInsideUploadRoot) {
+      try {
+        await unlink(absolutePath);
+      } catch (cleanupError) {
+        if (cleanupError?.code !== "ENOENT") {
+          console.error("Failed to delete stored PDF file:", cleanupError);
+        }
+      }
+    }
+  }
+
+  return {
+    documentId: Number(document.document_id),
+    title: document.title,
+  };
+};

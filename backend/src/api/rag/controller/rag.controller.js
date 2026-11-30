@@ -81,3 +81,29 @@ export const getDocumentMetadataController = async (req, res, next) => {
     next(error);
   }
 };
+// delete rag document
+import {
+  searchDocumentService,
+  createDocumentFromUploadService,
+  listDocumentsForUserService,
+  getDocumentMetadataService,
+  deleteDocumentService,
+} from "../service/rag.service.js";
+
+// Added deleteDocumentController:
+export const deleteDocumentController = async (req, res, next) => {
+  try {
+    const deletedDocument = await deleteDocumentService(
+      req.user.id,
+      Number(req.params.documentId),
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Document deleted successfully.",
+      data: deletedDocument,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
