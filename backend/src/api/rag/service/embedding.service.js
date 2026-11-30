@@ -75,3 +75,15 @@ export const cosineSimilarity = (vecA, vecB) => {
 
   return Number(dotProduct.toFixed(4));
 };
+
+
+/**
+ * Generates a vector embedding for a search/user query.
+ *
+ * @param {string} query - The query text to embed
+ * @returns {Promise<number[]>} Vector array of floating point numbers
+ */
+
+export const generateQueryEmbedding = async query => {
+  return await generateEmbedding(query, 'RETRIEVAL_QUERY');
+};
