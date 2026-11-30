@@ -1,3 +1,7 @@
+import { generateEmbedding } from '../../../services/gemini.service.js';
+
+
+
 // tokenization and hashing, normalization and vector cosine similarity handler
 /**
  * Converts text into an L2-normalized numeric vector.
