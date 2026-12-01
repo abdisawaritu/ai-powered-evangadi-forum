@@ -1,3 +1,4 @@
+
 import js from '@eslint/js'
 import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
@@ -18,4 +19,15 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
   },
+
+  // Allow intentional property exclusion in Markdown renderers.
+  {
+    files: ['src/components/RagAnswerBody/RagAnswerBody.jsx'],
+    rules: {
+      'no-unused-vars': ['error', {
+        ignoreRestSiblings: true,
+      }],
+    },
+  },
 ])
+
