@@ -467,6 +467,7 @@ function QuestionDetailsContent({ questionHash }) {
             <ReactMarkdown>{question.content || ""}</ReactMarkdown>
           </div>
 
+          <TranslatePost text={question.content} />
           <footer className={styles.questionDetails__questionActions}>
             <button
               className={styles.questionDetails__secondaryButton}
@@ -505,8 +506,7 @@ function QuestionDetailsContent({ questionHash }) {
           >
             Related Questions
           </h2>
-          {!currentSimilarState ||
-          currentSimilarState.status === "loading" ? (
+          {!currentSimilarState || currentSimilarState.status === "loading" ? (
             <p className={styles.questionDetails__relatedState} role="status">
               Finding similar questions...
             </p>
@@ -532,7 +532,9 @@ function QuestionDetailsContent({ questionHash }) {
                     similarQuestion.questionHash,
                   )}`}
                 >
-                  <span className={styles.questionDetails__relatedQuestionTitle}>
+                  <span
+                    className={styles.questionDetails__relatedQuestionTitle}
+                  >
                     {similarQuestion.title}
                   </span>
                   <span className={styles.questionDetails__relatedMeta}>
@@ -593,6 +595,8 @@ function QuestionDetailsContent({ questionHash }) {
                 <div className={styles.questionDetails__content}>
                   <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
                 </div>
+
+                <TranslatePost text={answer.content} />
               </article>
             ))}
           </div>
@@ -611,7 +615,10 @@ function QuestionDetailsContent({ questionHash }) {
         </h2>
 
         {isOwnQuestion ? (
-          <p className={styles.questionDetails__ownQuestionNotice} role="status">
+          <p
+            className={styles.questionDetails__ownQuestionNotice}
+            role="status"
+          >
             You cannot answer your own question. You can still review the
             discussion and related questions.
           </p>
