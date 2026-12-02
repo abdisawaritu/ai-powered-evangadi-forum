@@ -21,6 +21,7 @@ import {
   questionService,
 } from "../../services/question/question.service.js";
 import styles from "./QuestionDetails.module.css";
+import TranslatePost from "../../components/TranslatePost/TranslatePost.jsx";
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const ANSWER_MIN_LENGTH = 20;
