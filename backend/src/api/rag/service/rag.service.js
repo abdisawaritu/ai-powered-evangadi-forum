@@ -301,7 +301,7 @@ const toDocumentTitle = (originalName) => {
 const insertProcessingDocument = async ({ userId, title, storagePath, byteSize }) => {
   const result = await safeExecute(
     `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, status)
-     VALUES (?, ?, 'application/pdf', ?, ?, 'processing')`,
+    VALUES (?, ?, 'application/pdf', ?, ?, 'processing')`,
     [userId, title, storagePath, byteSize],
   );
   return result.insertId;

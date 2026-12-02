@@ -11,6 +11,10 @@ import {
   searchInDocumentService,
 } from "../service/rag.service.js";
 import { ONLY_PDF_MESSAGE, RAG_MAX_UPLOAD_MB } from "../rag.upload.config.js";
+import {
+  searchAcrossDocumentsService,
+  queryAcrossDocumentsService,
+} from "../service/multiDocument.service.js";
 
 // HTTP layer for the seven RAG endpoints. Ownership, processing and storage
 // live in the services; errors go to the shared error handler ({ msg }).
@@ -121,8 +125,10 @@ export const getDocumentMetaController = async (req, res, next) => {
 const inlineDisposition = (title) => {
   const name = /\.pdf$/i.test(title) ? title : `${title}.pdf`;
   const asciiName =
-    name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_").slice(0, 150) ||
-    "document.pdf";
+    name
+      .replace(/[^\x20-\x7e]/g, "_")
+      .replace(/["\\]/g, "_")
+      .slice(0, 150) || "document.pdf";
   const encodedName = encodeURIComponent(name).replace(
     /['()*]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -238,3 +244,63 @@ export const queryDocumentController = async (req, res, next) => {
     next(error);
   }
 };
+
+/**
+ * Handles semantic search across selected documents.
+ *
+ * POST /api/rag/search
+ *
+ * Retrieves relevant chunks across documents owned by
+ * the authenticated user and returns globally ranked results.
+ *
+ * Authentication identifies the user, while the service
+ * verifies document ownership and processing status.
+ */
+export async function searchAcrossDocumentsController(req, res, next) {
+  try {
+    const { documentIds, query, k } = req.body;
+
+    const data = await searchAcrossDocumentsService(req.user.id, {
+      documentIds,
+      query,
+      k,
+    });
+
+    return res.status(StatusCodes.OK).json({
+      success: true,
+      message: "Multi-document search completed successfully.",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * Handles grounded AI answering across selected documents.
+ *
+ * POST /api/rag/query
+ *
+ * Retrieves relevant evidence, generates an AI answer,
+ * and returns citations linked to the original documents,
+ * chunks, and page numbers.
+ */
+export async function queryAcrossDocumentsController(req, res, next) {
+  try {
+    const { documentIds, query, k } = req.body;
+
+    const data = await queryAcrossDocumentsService(req.user.id, {
+      documentIds,
+      query,
+      k,
+    });
+
+    return res.status(StatusCodes.OK).json({
+      success: true,
+      message: "Multi-document query completed successfully.",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
