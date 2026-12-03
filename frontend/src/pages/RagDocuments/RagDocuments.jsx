@@ -1,23 +1,18 @@
-/**
- * Knowledge Base (/rag-documents): private PDF library.
- * Design: frontend/ui-designs/rag-documents/. Guide: frontend/docs/RAG_FRONTEND_IMPLEMENTATION_GUIDE.md.
- *
- * Phase 2: intro card, library list (loading / empty / error / populated),
- * selection and the right-panel states. Phase 3: PDF upload (auto-selects the
- * new document, ready or failed). Phase 4: delete with inline confirmation.
- * Phase 5: PDF reader for ready documents. Phase 6: semantic search below the
- * reader. Phase 7: Ask with AI below search; citation chips open their page
- * in the reader.
- */
+/** Private PDF library: batch upload coordination and document workspace. */
 import { useEffect, useRef, useState } from "react";
 import RagLibrary from "../../components/RagLibrary/RagLibrary.jsx";
 import RagReader from "../../components/RagReader/RagReader.jsx";
 import RagSearchPanel from "../../components/RagSearchPanel/RagSearchPanel.jsx";
 import RagAskPanel from "../../components/RagAskPanel/RagAskPanel.jsx";
 import { ragService } from "../../services/rag/rag.service.js";
+import {
+  UPLOAD_STATUS,
+  classifyUploadResponse,
+  classifyUploadError,
+} from "../../services/rag/ragUploadErrors.js";
+
 import styles from "./RagDocuments.module.css";
 
-/** Safe, specific detail from the backend (`{ msg }`) or the network layer. */
 function getErrorDetail(error) {
   return (
     error?.response?.data?.msg ||
@@ -26,140 +21,179 @@ function getErrorDetail(error) {
     ""
   );
 }
-
-/** Friendly upload failure text plus the safe backend detail. */
-function getUploadErrorMessage(error) {
-  if (error?.code === "ECONNABORTED") {
-    return "Upload failed. The server took too long to process the PDF. Please try again.";
-  }
-  const detail = getErrorDetail(error);
-  return detail ? `Upload failed. ${detail}` : "Upload failed. Please try again.";
+async function fetchDocuments() {
+  const response = await ragService.getDocuments();
+  if (!Array.isArray(response?.data))
+    throw new Error("Unexpected document list.");
+  return response.data;
 }
-
 export default function RagDocuments() {
-  // null = first request in flight; afterwards { status: "success", documents }
-  // or { status: "error", detail }. Reloads keep the current list on screen.
   const [requestState, setRequestState] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
-  // Incremented to re-fetch the list (e.g. after an upload).
-  const [reloadKey, setReloadKey] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
-  // Synchronous guards against double submits before React re-renders.
+  const batchRef = useRef(false);
   const uploadInFlightRef = useRef(false);
   const deleteInFlightRef = useRef(false);
+  const requestVersion = useRef(0);
 
-  /**
-   * Upload, then select the new document (ready or failed) and refresh the
-   * list. Resolves "" on success or the error message to show.
-   */
-  const handleUpload = async (file) => {
-    if (uploadInFlightRef.current) return "An upload is already in progress.";
-    uploadInFlightRef.current = true;
-    setIsUploading(true);
+  // Ignore stale GET responses after a newer request or mutation begins.
+  const refreshLibrary = async () => {
+    const version = ++requestVersion.current;
     try {
-      const response = await ragService.uploadDocument(file);
-      const uploaded = response?.data;
-      if (!uploaded || uploaded.document_id == null) {
-        throw new Error("The server returned an unexpected upload response.");
-      }
-      // Show it immediately (newest first); the reload confirms the list.
-      setRequestState((previous) => ({
-        status: "success",
-        documents: [
-          uploaded,
-          ...(previous?.status === "success"
-            ? previous.documents.filter(
-                (document) => document.document_id !== uploaded.document_id,
-              )
-            : []),
-        ],
-      }));
-      setSelectedId(uploaded.document_id);
-      setReloadKey((key) => key + 1);
-      return "";
+      const documents = await fetchDocuments();
+      if (version === requestVersion.current)
+        setRequestState({ status: "success", documents });
     } catch (error) {
-      return getUploadErrorMessage(error);
+      if (version === requestVersion.current)
+        setRequestState((previous) => ({
+          status: "error",
+          detail: getErrorDetail(error),
+          documents: previous?.documents ?? [],
+        }));
+      throw error;
+    }
+  };
+  useEffect(() => {
+    const version = ++requestVersion.current;
+    void fetchDocuments()
+      .then((documents) => {
+        if (version === requestVersion.current)
+          setRequestState({ status: "success", documents });
+      })
+      .catch((error) => {
+        if (version === requestVersion.current)
+          setRequestState({
+            status: "error",
+            detail: getErrorDetail(error),
+            documents: [],
+          });
+      });
+    return () => {
+      requestVersion.current += 1;
+    };
+  }, []);
+
+  const handleBatchStart = () => {
+    if (batchRef.current || deleteInFlightRef.current || requestState === null)
+      return false;
+    batchRef.current = true;
+    requestVersion.current += 1;
+    setIsUploading(true);
+    return true;
+  };
+
+  const handleUpload = async (file) => {
+    // 1. Prevent unauthorized or overlapping upload operations.
+    if (!batchRef.current || uploadInFlightRef.current) {
+      return classifyUploadError(new Error("Upload operation unavailable."));
+    }
+
+    // 2. Lock the current upload operation.
+    uploadInFlightRef.current = true;
+
+    try {
+      // 3. Send the PDF to the backend.
+      const response = await ragService.uploadDocument(file);
+
+      // 4. Interpret the backend response using our tested utility.
+      const result = classifyUploadResponse(response);
+
+      // 5. Update the library only with recognized document records.
+      const recognizedStatuses = [
+        UPLOAD_STATUS.READY,
+        UPLOAD_STATUS.FAILED,
+        UPLOAD_STATUS.PROCESSING,
+        UPLOAD_STATUS.PENDING,
+      ];
+
+      if (
+        result.documentId !== null &&
+        recognizedStatuses.includes(result.status)
+      ) {
+        const uploaded = {
+          ...response.data,
+          document_id: result.documentId,
+        };
+
+        setRequestState((previous) => ({
+          status: "success",
+          documents: [
+            uploaded,
+            ...(previous?.documents ?? []).filter(
+              (document) => Number(document.document_id) !== result.documentId,
+            ),
+          ],
+        }));
+      }
+
+      // 6. Return the standardized result to the upload queue.
+      return result;
+    } catch (error) {
+      // 7. Classify HTTP, network and unexpected errors.
+      return classifyUploadError(error);
     } finally {
+      // 8. Release the upload lock regardless of the outcome.
       uploadInFlightRef.current = false;
-      setIsUploading(false);
     }
   };
 
-  /** Remove a document from the list and clear it if it was selected. */
-  const removeFromList = (documentId) => {
+  const handleBatchComplete = async (results, requestedCount) => {
+    try {
+      const firstReady = results.find((result) => result.status === "ready");
+      if (firstReady)
+        setSelectedId((current) =>
+          requestedCount === 1
+            ? firstReady.documentId
+            : (current ?? firstReady.documentId),
+        );
+      await refreshLibrary();
+    } finally {
+      batchRef.current = false;
+      setIsUploading(false);
+    }
+  };
+  const removeFromList = (id) => {
     setRequestState((previous) =>
-      previous?.status === "success"
+      previous
         ? {
             ...previous,
-            documents: previous.documents.filter(
-              (document) => document.document_id !== documentId,
+            documents: (previous.documents ?? []).filter(
+              (document) => document.document_id !== id,
             ),
           }
         : previous,
     );
-    setSelectedId((current) => (current === documentId ? null : current));
+    setSelectedId((current) => (current === id ? null : current));
   };
-
-  /**
-   * Delete after the inline confirmation, then refresh the list.
-   * Resolves "" on success or the error message to show.
-   */
-  const handleDelete = async (documentId) => {
-    if (deleteInFlightRef.current) return "A delete is already in progress.";
+  const handleDelete = async (id) => {
+    if (batchRef.current || deleteInFlightRef.current)
+      return "Another operation is in progress.";
     deleteInFlightRef.current = true;
+    requestVersion.current += 1;
     try {
-      await ragService.deleteDocument(documentId);
-      removeFromList(documentId);
-      setReloadKey((key) => key + 1);
+      try {
+        await ragService.deleteDocument(id);
+      } catch (error) {
+        if (error?.response?.status !== 404) throw error;
+      }
+      removeFromList(id);
+      // A refresh failure is separate from a successful deletion.
+      try {
+        await refreshLibrary();
+      } catch {
+        /* Error banner reports refresh failure. */
+      }
       return "";
     } catch (error) {
-      if (error?.response?.status === 404) {
-        // Already gone (e.g. deleted in another tab): sync the list.
-        removeFromList(documentId);
-        setReloadKey((key) => key + 1);
-        return "";
-      }
-      const detail = getErrorDetail(error);
-      return detail
-        ? `Could not delete the document. ${detail}`
-        : "Could not delete the document. Please try again.";
+      return `Could not delete the document. ${getErrorDetail(error) || "Please try again."}`;
     } finally {
       deleteInFlightRef.current = false;
     }
   };
-
-  useEffect(() => {
-    let isCurrentRequest = true;
-
-    const loadDocuments = async () => {
-      try {
-        const response = await ragService.getDocuments();
-        if (!Array.isArray(response?.data)) {
-          throw new Error("The server returned an unexpected document list.");
-        }
-        if (isCurrentRequest) {
-          setRequestState({ status: "success", documents: response.data });
-        }
-      } catch (error) {
-        if (isCurrentRequest) {
-          setRequestState({ status: "error", detail: getErrorDetail(error) });
-        }
-      }
-    };
-
-    void loadDocuments();
-
-    return () => {
-      isCurrentRequest = false;
-    };
-  }, [reloadKey]);
-
   const libraryStatus = requestState === null ? "loading" : requestState.status;
-  const documents =
-    requestState?.status === "success" ? requestState.documents : [];
+  const documents = requestState?.documents ?? [];
   const selectedDocument =
     documents.find((document) => document.document_id === selectedId) ?? null;
-
   return (
     <div className={styles.ragDocuments}>
       <section
@@ -172,19 +206,16 @@ export default function RagDocuments() {
         </h1>
         <p className={styles.ragDocuments__description}>
           Upload study or reference PDFs to your own workspace. Each file is
-          indexed for semantic search and optional AI answers that cite
-          passages from that document only. File size limits apply on the
-          server; other users never see your uploads.
+          indexed for semantic search and optional AI answers that cite passages
+          from that document only. File size limits apply on the server; other
+          users never see your uploads.
         </p>
       </section>
-
       {requestState?.status === "error" && (
         <div className={styles.ragDocuments__errorBanner} role="alert">
-          Could not load documents.
-          {requestState.detail ? ` ${requestState.detail}` : ""}
+          Could not load documents. {requestState.detail}
         </div>
       )}
-
       <div className={styles.ragDocuments__columns}>
         <RagLibrary
           status={libraryStatus}
@@ -193,9 +224,10 @@ export default function RagDocuments() {
           onSelect={setSelectedId}
           isUploading={isUploading}
           onUpload={handleUpload}
+          onBatchStart={handleBatchStart}
+          onBatchComplete={handleBatchComplete}
           onDelete={handleDelete}
         />
-
         <section
           className={styles.ragDocuments__workspace}
           aria-label="Document workspace"
@@ -206,10 +238,8 @@ export default function RagDocuments() {
     </div>
   );
 }
-
-/** Right-panel content for the current selection. */
 function WorkspacePanel({ document }) {
-  if (!document) {
+  if (!document)
     return (
       <div className={styles.ragDocuments__notice}>
         Choose a document from the library to open the reader, run semantic
@@ -217,9 +247,7 @@ function WorkspacePanel({ document }) {
         grounded in that file.
       </div>
     );
-  }
-
-  if (document.status === "failed") {
+  if (document.status === "failed")
     return (
       <div
         className={`${styles.ragDocuments__notice} ${styles["ragDocuments__notice--failed"]}`}
@@ -236,9 +264,7 @@ function WorkspacePanel({ document }) {
         )}
       </div>
     );
-  }
-
-  if (document.status !== "ready") {
+  if (document.status !== "ready")
     return (
       <div className={styles.ragDocuments__notice} role="status">
         <p>
@@ -247,29 +273,12 @@ function WorkspacePanel({ document }) {
         </p>
       </div>
     );
-  }
-
-  // Ready: `key` gives each document a fresh workspace, so the previous PDF
-  // is released and old search results / answers / citations are cleared
-  // when the selection changes.
   return <ReadyWorkspace key={document.document_id} document={document} />;
 }
-
-/**
- * READY document (approved layout): Reader, then Semantic search, then Ask
- * with AI. Citation chips in Ask with AI open their page in the reader.
- */
 function ReadyWorkspace({ document }) {
-  // { page, nonce } — nonce makes repeated clicks on the same page work.
   const [pageRequest, setPageRequest] = useState(null);
-
-  const openPage = (page) => {
-    setPageRequest((previous) => ({
-      page,
-      nonce: (previous?.nonce ?? 0) + 1,
-    }));
-  };
-
+  const openPage = (page) =>
+    setPageRequest((previous) => ({ page, nonce: (previous?.nonce ?? 0) + 1 }));
   return (
     <div className={styles.ragDocuments__readyWorkspace}>
       <RagReader document={document} pageRequest={pageRequest} />
