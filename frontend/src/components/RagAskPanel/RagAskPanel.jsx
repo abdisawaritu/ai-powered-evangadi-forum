@@ -343,20 +343,28 @@ export default function RagAskPanel({
 
               <ul className={styles.ragAsk__sourceList}>
                 {ask.citations.map((citation) => {
+
+                  // Format the source page range for display.
                   const pages = formatPageRange(
                     citation.page_start,
                     citation.page_end,
                   );
+                  // Prefer the precise citation page when available.
+                  // Otherwise, open the first page of the retrieved chunk.
 
-                  const canOpen =
-                    Number.isInteger(citation.page_start) &&
-                    citation.page_start > 0 &&
-                    availableDocuments.some(
-                      (document) =>
-                        document.document_id ===
-                        citation.document_id,
-                    );
+                    const targetPage =
+                      Number.isInteger(citation.page) && citation.page > 0
+                        ? citation.page
+                        : citation.page_start;
 
+                       // Verify that the source document and page are available.
+                    const canOpen =
+                      Number.isInteger(targetPage) &&
+                      targetPage > 0 &&
+                      availableDocuments.some(
+                        (document) =>
+                          document.document_id === citation.document_id,
+                      );
                   return (
                     <li
                       key={`${citation.ref}-${citation.document_id}-${citation.chunk_id}`}
@@ -364,16 +372,15 @@ export default function RagAskPanel({
                       <button
                         type="button"
                         className={styles.ragAsk__sourceCard}
-                        disabled={!canOpen}
                         onClick={() =>
                           onOpenSource(
                             citation.document_id,
-                            citation.page_start,
+                            targetPage,
                           )
                         }
                         title={
                           canOpen
-                            ? "Open source document and page"
+                            ? `Open source document at page ${targetPage}`
                             : "Source page unavailable"
                         }
                       >

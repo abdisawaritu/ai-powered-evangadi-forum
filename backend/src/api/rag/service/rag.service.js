@@ -258,12 +258,12 @@ export function chunkText(text, { chunkSize, overlap }) {
 }
 
 /**
- * Join the page texts and chunk them, recording which pages each chunk spans.
+ * The document text exactly as it is chunked (normalized pages joined by one
+ * space), plus where each page sits inside it.
  * @param {Array<{ num: number, text: string }>} pages
- * @param {{ chunkSize: number, overlap: number }} options
- * @returns {{ totalChars: number, chunks: Array<{ chunk_index: number, content: string, page_start: number|null, page_end: number|null }> }}
+ * @returns {{ text: string, pageAt: (offset: number) => number|null }}
  */
-export function chunkPages(pages, options) {
+function joinPages(pages) {
   const ranges = [];
   let text = '';
   for (const page of pages) {
@@ -275,6 +275,17 @@ export function chunkPages(pages, options) {
   }
   const pageAt = (offset) =>
     ranges.find((r) => offset < r.end)?.num ?? ranges.at(-1)?.num ?? null;
+  return { text, pageAt };
+}
+
+/**
+ * Join the page texts and chunk them, recording which pages each chunk spans.
+ * @param {Array<{ num: number, text: string }>} pages
+ * @param {{ chunkSize: number, overlap: number }} options
+ * @returns {{ totalChars: number, chunks: Array<{ chunk_index: number, content: string, page_start: number|null, page_end: number|null }> }}
+ */
+export function chunkPages(pages, options) {
+  const { text, pageAt } = joinPages(pages);
 
   const chunks = chunkText(text, options).map((chunk, index) => ({
     chunk_index: index,
@@ -800,6 +811,94 @@ export const RAG_QUERY_CONTEXT_K = RAG_SEARCH_DEFAULT_K;
 export const RAG_NOT_FOUND_ANSWER =
   'I could not find information about this in the document.';
 
+// -----------------------------------------------------------------------------
+// Exact citation pages
+// -----------------------------------------------------------------------------
+// A stored chunk only knows its page range. When it spans pages, the page that
+// holds the cited text is found by locating Gemini's quote inside the PDF text.
+
+/** Letters and digits of `value`, lowercased, each with its offset in `value`. */
+const toMatchable = (value) => {
+  let key = '';
+  const offsets = [];
+  let offset = 0;
+  for (const char of value) {
+    if (/[\p{L}\p{M}\p{N}]/u.test(char)) {
+      for (const unit of char.toLowerCase().split('')) {
+        key += unit;
+        offsets.push(offset);
+      }
+    }
+    offset += char.length;
+  }
+  return { key, offsets };
+};
+
+/** The longest unbroken part of a quote, with prompt escaping undone. */
+const cleanQuote = (quote) =>
+  String(quote ?? '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .split(/\.{3}|…/)
+    .sort((a, b) => b.length - a.length)[0]
+    .normalize('NFKC');
+
+/**
+ * The page on which quoted text of a chunk starts.
+ * Spacing, punctuation and letter case are ignored when matching.
+ * @param {Array<{ num: number, text: string }>} pages - the PDF's pages
+ * @param {{ excerpt: string, page_start: number, page_end: number }} chunk
+ * @param {string[]} quotes - tried in order
+ * @returns {number|null} null when no quote points at exactly one page
+ */
+export function findCitedPage(pages, chunk, quotes) {
+  const { text, pageAt } = joinPages(pages);
+
+  // Where this chunk sits in the document (repeated text can occur twice).
+  let start = text.indexOf(chunk.excerpt);
+  while (
+    start !== -1 &&
+    !(
+      pageAt(start) === chunk.page_start &&
+      pageAt(start + chunk.excerpt.length - 1) <= chunk.page_end
+    )
+  ) {
+    start = text.indexOf(chunk.excerpt, start + 1);
+  }
+  if (start === -1) return null;
+
+  const excerpt = toMatchable(chunk.excerpt);
+  for (const quote of quotes) {
+    const needle = toMatchable(cleanQuote(quote)).key;
+    if (!needle) continue;
+    const found = new Set();
+    for (let i = excerpt.key.indexOf(needle); i !== -1; i = excerpt.key.indexOf(needle, i + 1)) {
+      found.add(pageAt(start + excerpt.offsets[i]));
+    }
+    if (found.size === 1) return [...found][0];
+  }
+  return null;
+}
+
+/** Reads page texts for citation lookup. Tests can replace `extractPages`. */
+export const ragPdfTextSource = { extractPages: extractPdfPages };
+
+const spansPages = (chunk) =>
+  chunk.page_start != null && chunk.page_end != null && chunk.page_end > chunk.page_start;
+
+/** Page texts of an owned document, or null. Never fails the question. */
+async function loadPagesForCitations(userId, documentId) {
+  try {
+    const { absolutePath } = await getDocumentFileService(userId, documentId);
+    return await ragPdfTextSource.extractPages(absolutePath);
+  } catch (error) {
+    console.warn(
+      `RAG citations: could not read document ${documentId}; using chunk start pages. ${error.message}`,
+    );
+    return null;
+  }
+}
+
 /**
  * POST /api/rag/documents/:documentId/query
  *
@@ -807,11 +906,13 @@ export const RAG_NOT_FOUND_ANSWER =
  *    status, RETRIEVAL_QUERY embedding, this document's vectors only).
  * 2. No relevant chunk → fixed "not found" answer, Gemini is not asked.
  * 3. Otherwise Gemini answers from the retrieved excerpts only.
+ * 4. For a cited chunk spanning pages, `page` is the page holding the quoted
+ *    text. It is omitted when that cannot be determined (use `page_start`).
  *
  * @param {number|string} userId
  * @param {number|string} documentId
  * @param {{ query: string }} options
- * @returns {Promise<{ answer: string, citations: Array<{ ref, chunk_index, chunk_id, page_start, page_end }>, chunks_used: number[] }>}
+ * @returns {Promise<{ answer: string, citations: Array<{ ref, chunk_index, chunk_id, page_start, page_end, page? }>, chunks_used: number[] }>}
  */
 export async function queryDocumentService(userId, documentId, { query }) {
   const { query: question, results } = await searchInDocumentService(userId, documentId, {
@@ -825,18 +926,32 @@ export async function queryDocumentService(userId, documentId, { query }) {
   }
 
   // results are best match first; excerpt [n] in the prompt is results[n - 1].
-  const { answer, refs } = await answerFromRagChunksService(question, results);
+  // The PDF is read while Gemini works, so citations add little waiting time.
+  const pagesPromise = results.some(spansPages)
+    ? loadPagesForCitations(userId, documentId)
+    : null;
+  const { answer, refs, quotes = [] } = await answerFromRagChunksService(question, results);
+  const pages = await pagesPromise;
 
   return {
     answer,
     citations: refs.map((ref) => {
       const source = results[ref - 1];
+      const page =
+        pages && spansPages(source)
+          ? findCitedPage(
+              pages,
+              source,
+              quotes.filter((q) => q.ref === ref).map((q) => q.quote),
+            )
+          : null;
       return {
         ref,
         chunk_index: source.chunk_index,
         chunk_id: source.chunk_id,
         page_start: source.page_start,
         page_end: source.page_end,
+        ...(page != null && { page }),
       };
     }),
     chunks_used: results.map((result) => result.chunk_id),

@@ -218,7 +218,7 @@ test("retrieved chunks are passed to Gemini best match first, numbered as refs",
 
   const { prompt, systemInstruction, responseSchema } = answerCalls[0];
   assert.equal(systemInstruction, RAG_ANSWER_SYSTEM_INSTRUCTION);
-  assert.deepEqual(responseSchema.required, ["answer", "found", "citations"]);
+  assert.deepEqual(responseSchema.required, ["answer", "found", "citations", "quotes"]);
   const refs = [...prompt.matchAll(/<excerpt ref="(\d+)" chunk_index="(\d+)" pages="([^"]+)">/g)]
     .map((m) => ({ ref: Number(m[1]), chunk_index: Number(m[2]), pages: m[3] }));
   assert.deepEqual(refs, [

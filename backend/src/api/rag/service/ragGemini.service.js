@@ -1,10 +1,10 @@
-import { GoogleGenAI, Type } from '@google/genai';
-import { ServiceUnavailableError } from '../../../utils/errors/index.js';
+import { GoogleGenAI, Type } from "@google/genai";
+import { ServiceUnavailableError } from "../../../utils/errors/index.js";
 
 // Same model and dimensionality as the Milestone 2 question embeddings
 // (src/api/question/service/vector.service.js), so all vectors are comparable.
 const GEMINI_EMBEDDING_MODEL =
-  process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001';
+  process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
 export const RAG_EMBEDDING_DIMENSIONS = 768;
 
 // Texts per Gemini batchEmbedContents request (API allows up to 100).
@@ -33,7 +33,9 @@ const getClient = () => {
 async function requestGeminiEmbeddings(texts, taskType) {
   const ai = getClient();
   if (!ai) {
-    throw new ServiceUnavailableError('Gemini embedding service is not configured.');
+    throw new ServiceUnavailableError(
+      "Gemini embedding service is not configured.",
+    );
   }
   const response = await ai.models.embedContent({
     model: GEMINI_EMBEDDING_MODEL,
@@ -68,9 +70,9 @@ const toServiceUnavailable = (error, logLabel) => {
   console.error(`${logLabel}:`, error?.message);
   const status = error?.status ?? error?.code;
   return new ServiceUnavailableError(
-    status === 429 || status === 'RESOURCE_EXHAUSTED'
-      ? 'Gemini is rate limited or over quota. Please try again later.'
-      : 'Gemini embedding service is temporarily unavailable. Please try again later.',
+    status === 429 || status === "RESOURCE_EXHAUSTED"
+      ? "Gemini is rate limited or over quota. Please try again later."
+      : "Gemini embedding service is temporarily unavailable. Please try again later.",
   );
 };
 
@@ -92,9 +94,12 @@ export async function embedDocumentChunks(
     const batch = texts.slice(i, i + RAG_EMBEDDING_BATCH_SIZE);
     let batchVectors;
     try {
-      batchVectors = await requestEmbeddings(batch, 'RETRIEVAL_DOCUMENT');
+      batchVectors = await requestEmbeddings(batch, "RETRIEVAL_DOCUMENT");
     } catch (error) {
-      throw toServiceUnavailable(error, 'Gemini chunk embedding request failed');
+      throw toServiceUnavailable(
+        error,
+        "Gemini chunk embedding request failed",
+      );
     }
     if (
       !Array.isArray(batchVectors) ||
@@ -124,11 +129,15 @@ export async function embedSearchQuery(
 ) {
   let vectors;
   try {
-    vectors = await requestEmbeddings([text], 'RETRIEVAL_QUERY');
+    vectors = await requestEmbeddings([text], "RETRIEVAL_QUERY");
   } catch (error) {
-    throw toServiceUnavailable(error, 'Gemini query embedding request failed');
+    throw toServiceUnavailable(error, "Gemini query embedding request failed");
   }
-  if (!Array.isArray(vectors) || vectors.length !== 1 || !isValidEmbedding(vectors[0])) {
+  if (
+    !Array.isArray(vectors) ||
+    vectors.length !== 1 ||
+    !isValidEmbedding(vectors[0])
+  ) {
     throw new ServiceUnavailableError(
       `Gemini returned an invalid query embedding (expected ${RAG_EMBEDDING_DIMENSIONS} values).`,
     );
@@ -141,10 +150,11 @@ export async function embedSearchQuery(
 // -----------------------------------------------------------------------------
 
 // Same text model setting (and default) as the Milestone 2 AI features.
-const GEMINI_TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || 'gemini-3.8-flash';
+const GEMINI_TEXT_MODEL = process.env.GEMINI_TEXT_MODEL || "gemini-3.8-flash";
 const GEMINI_TEXT_TIMEOUT_MS = 55_000;
-const RAG_ANSWER_MAX_OUTPUT_TOKENS = 1024;
+const RAG_ANSWER_MAX_OUTPUT_TOKENS = 1536;
 const RAG_ANSWER_MAX_CHARS = 6000;
+const RAG_QUOTE_MAX_CHARS = 500;
 
 /** Structured reply Gemini must return. */
 const RAG_ANSWER_SCHEMA = {
@@ -153,8 +163,20 @@ const RAG_ANSWER_SCHEMA = {
     answer: { type: Type.STRING },
     found: { type: Type.BOOLEAN },
     citations: { type: Type.ARRAY, items: { type: Type.INTEGER } },
+    // Supporting text per citation; used to find the exact page it is on.
+    quotes: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          ref: { type: Type.INTEGER },
+          quote: { type: Type.STRING },
+        },
+        required: ["ref", "quote"],
+      },
+    },
   },
-  required: ['answer', 'found', 'citations'],
+  required: ["answer", "found", "citations", "quotes"],
 };
 
 /** Grounding rules (system instruction, kept apart from the untrusted text). */
@@ -167,8 +189,9 @@ Rules:
 4. When you answer, cite the excerpts you used with markers like [1] or [2] in the answer text, and list the same numbers in "citations".
 5. State what the document says explicitly as fact. If you draw a conclusion that is not stated word for word, label it clearly (for example "The document suggests ..."), and never present an assumption as fact.
 6. Be concise and answer in the language of the question.
+7. For every number in "citations", add one entry to "quotes": the same number as "ref", and as "quote" a short passage (at most 20 words) copied character for character from that excerpt, in the excerpt's own language, containing the specific fact you used. Do not quote a heading or surrounding text instead of the fact. When "found" is false, set "quotes" to [].
 
-Reply with JSON only: {"answer": string, "found": boolean, "citations": number[]}.`;
+Reply with JSON only: {"answer": string, "found": boolean, "citations": number[], "quotes": [{"ref": number, "quote": string}]}.`;
 
 /**
  * Multi-document RAG system instruction.
@@ -246,13 +269,29 @@ Rules:
 
 11. Answer clearly and in the language of the question.
 
+12. For every reference in the citations array, provide
+    one entry in the quotes array containing:
+    - ref: the corresponding excerpt reference number.
+    - quote: a short passage of at most 20 words copied
+      directly from that excerpt in its original language.
+
+    Do not invent or paraphrase supporting quotations.
+    If found is false, return an empty quotes array.
+
 Reply with JSON only:
-{"answer": string, "found": boolean, "citations": number[]}.
+{
+  "answer": string,
+  "found": boolean,
+  "citations": number[],
+  "quotes": [{"ref": number, "quote": string}]
+}.
 `;
 
 /** Neutralise markup so excerpt text cannot close or fake the data blocks. */
 const escapeForPrompt = (value) =>
-  String(value ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  String(value ?? "")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 
 /**
  * User prompt: the numbered excerpts (best match first) and the question.
@@ -265,16 +304,15 @@ export function buildRagAnswerPrompt(question, chunks) {
     .map((chunk, i) => {
       const pages =
         chunk.page_start == null
-          ? 'unknown'
+          ? "unknown"
           : chunk.page_end != null && chunk.page_end !== chunk.page_start
             ? `${chunk.page_start}-${chunk.page_end}`
             : String(chunk.page_start);
       return `<excerpt ref="${i + 1}" chunk_index="${chunk.chunk_index}" pages="${pages}">\n${escapeForPrompt(chunk.excerpt)}\n</excerpt>`;
     })
-    .join('\n');
+    .join("\n");
   return `<document_excerpts>\n${excerpts}\n</document_excerpts>\n\n<question>\n${escapeForPrompt(question)}\n</question>`;
 }
-
 
 /**
  * Builds a structured prompt for multi-document RAG.
@@ -297,20 +335,15 @@ export function buildRagAnswerPrompt(question, chunks) {
  * from the selected documents, ranked by semantic similarity.
  * @returns {string} A structured prompt ready for Gemini.
  */
-export function buildMultiDocumentAnswerPrompt(
-  question,
-  chunks
-) {
+export function buildMultiDocumentAnswerPrompt(question, chunks) {
   // 1. Transform retrieved chunks into structured excerpts.
   const excerpts = chunks.map((chunk, index) => {
-
     // Format page information as a single page,
     // a page range, or unknown if unavailable.
     const pages =
       chunk.page_start == null
-        ? 'unknown'
-        : chunk.page_end != null &&
-          chunk.page_end !== chunk.page_start
+        ? "unknown"
+        : chunk.page_end != null && chunk.page_end !== chunk.page_start
           ? `${chunk.page_start}-${chunk.page_end}`
           : String(chunk.page_start);
 
@@ -346,18 +379,27 @@ ${escapeForPrompt(question)}
 }
 const redactApiKey = (message) => {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  let text = String(message ?? '');
-  if (apiKey) text = text.split(apiKey).join('[REDACTED]');
+  let text = String(message ?? "");
+  if (apiKey) text = text.split(apiKey).join("[REDACTED]");
   return text
-    .replace(/((?:x-goog-api-key|api[_-]?key|key)\s*[:=]\s*["']?)[^,\s"'&]+/gi, '$1[REDACTED]')
+    .replace(
+      /((?:x-goog-api-key|api[_-]?key|key)\s*[:=]\s*["']?)[^,\s"'&]+/gi,
+      "$1[REDACTED]",
+    )
     .slice(0, 600);
 };
 
 /** One Gemini generateContent call returning the raw JSON text. */
-async function requestGeminiJsonText({ systemInstruction, prompt, responseSchema }) {
+async function requestGeminiJsonText({
+  systemInstruction,
+  prompt,
+  responseSchema,
+}) {
   const ai = getClient();
   if (!ai) {
-    throw new ServiceUnavailableError('Gemini AI is not configured. Please try again later.');
+    throw new ServiceUnavailableError(
+      "Gemini AI is not configured. Please try again later.",
+    );
   }
   const response = await ai.models.generateContent({
     model: GEMINI_TEXT_MODEL,
@@ -366,12 +408,15 @@ async function requestGeminiJsonText({ systemInstruction, prompt, responseSchema
       systemInstruction,
       temperature: 0.2,
       maxOutputTokens: RAG_ANSWER_MAX_OUTPUT_TOKENS,
-      responseMimeType: 'application/json',
+      responseMimeType: "application/json",
       responseSchema,
-      httpOptions: { timeout: GEMINI_TEXT_TIMEOUT_MS, retryOptions: { attempts: 1 } },
+      httpOptions: {
+        timeout: GEMINI_TEXT_TIMEOUT_MS,
+        retryOptions: { attempts: 1 },
+      },
     },
   });
-  return typeof response?.text === 'string' ? response.text : '';
+  return typeof response?.text === "string" ? response.text : "";
 }
 
 /**
@@ -381,20 +426,23 @@ async function requestGeminiJsonText({ systemInstruction, prompt, responseSchema
 export const geminiTextTransport = { generateJson: requestGeminiJsonText };
 
 const parseJsonObject = (raw) => {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
+  if (typeof raw !== "string" || !raw.trim()) return null;
   let text = raw.trim();
-  if (text.startsWith('```')) {
-    text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '');
+  if (text.startsWith("```")) {
+    text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/i, "");
   }
   try {
     const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : null;
   } catch {
     return null;
   }
 };
 
-const INVALID_ANSWER_MESSAGE = 'Gemini returned an invalid answer. Please try again later.';
+const INVALID_ANSWER_MESSAGE =
+  "Gemini returned an invalid answer. Please try again later.";
 
 /**
  * Identifies invalid AI-generated citation references.
@@ -407,14 +455,12 @@ const INVALID_ANSWER_MESSAGE = 'Gemini returned an invalid answer. Please try ag
  * Only citation-related failures are eligible for our
  * controlled regeneration attempt.
  */
-export class RagCitationValidationError
-  extends ServiceUnavailableError {
-
+export class RagCitationValidationError extends ServiceUnavailableError {
   constructor(
-    message = 'AI returned an answer with invalid citations. Please try again later.',
+    message = "AI returned an answer with invalid citations. Please try again later.",
   ) {
     super(message);
-    this.name = 'RagCitationValidationError';
+    this.name = "RagCitationValidationError";
   }
 }
 /**
@@ -425,13 +471,15 @@ export class RagCitationValidationError
  * @param {Array<{ chunk_index: number, page_start: number|null, page_end: number|null, excerpt: string }>} chunks
  *   excerpts in prompt order (ref 1 = chunks[0])
  * @param {{ generateJson?: Function }} [options] test seam
- * @returns {Promise<{ answer: string, found: boolean, refs: number[] }>}
+ * @returns {Promise<{ answer: string, found: boolean, refs: number[], quotes?: Array<{ ref: number, quote: string }> }>}
+ *   `quotes` is present only when Gemini gave usable text for a cited excerpt.
  * @throws {ServiceUnavailableError} Gemini failure or an unusable reply
  */
 export async function answerFromRagChunksService(
   question,
   chunks,
-  {generateJson = geminiTextTransport.generateJson,
+  {
+    generateJson = geminiTextTransport.generateJson,
     multiDocument = false,
   } = {},
 ) {
@@ -439,105 +487,110 @@ export async function answerFromRagChunksService(
 
   try {
     raw = await generateJson({
-    systemInstruction: multiDocument
-      ? MULTI_DOCUMENT_SYSTEM_INSTRUCTION
-      : RAG_ANSWER_SYSTEM_INSTRUCTION,
+      systemInstruction: multiDocument
+        ? MULTI_DOCUMENT_SYSTEM_INSTRUCTION
+        : RAG_ANSWER_SYSTEM_INSTRUCTION,
 
-    prompt: multiDocument
-      ? buildMultiDocumentAnswerPrompt(question, chunks)
-      : buildRagAnswerPrompt(question, chunks),
+      prompt: multiDocument
+        ? buildMultiDocumentAnswerPrompt(question, chunks)
+        : buildRagAnswerPrompt(question, chunks),
 
-    responseSchema: RAG_ANSWER_SCHEMA,
+      responseSchema: RAG_ANSWER_SCHEMA,
     });
   } catch (error) {
     if (error instanceof ServiceUnavailableError) throw error;
+
     const status = error?.status ?? error?.statusCode ?? error?.code;
-    console.error('Gemini RAG answer generation failed:', {
+
+    console.error("Gemini RAG answer generation failed:", {
       model: GEMINI_TEXT_MODEL,
       status,
       message: redactApiKey(error?.message),
     });
+
     throw new ServiceUnavailableError(
-      status === 429 || status === 'RESOURCE_EXHAUSTED'
-        ? 'Gemini is rate limited or over quota. Please try again later.'
-        : 'Gemini answer generation is temporarily unavailable. Please try again later.',
+      status === 429 || status === "RESOURCE_EXHAUSTED"
+        ? "Gemini is rate limited or over quota. Please try again later."
+        : "Gemini answer generation is temporarily unavailable. Please try again later.",
     );
   }
 
   const parsed = parseJsonObject(raw);
-  const answer = typeof parsed?.answer === 'string' ? parsed.answer.trim() : '';
+
+  const answer = typeof parsed?.answer === "string" ? parsed.answer.trim() : "";
+
   if (
     !parsed ||
     !answer ||
     answer.length > RAG_ANSWER_MAX_CHARS ||
-    typeof parsed.found !== 'boolean' ||
+    typeof parsed.found !== "boolean" ||
     !Array.isArray(parsed.citations)
   ) {
-    console.error('Gemini RAG answer had an unexpected shape.');
+    console.error("Gemini RAG answer had an unexpected shape.");
     throw new ServiceUnavailableError(INVALID_ANSWER_MESSAGE);
   }
+  // Apply stricter citation validation to multi-document answers.
+  // Preserve single-document behavior for backward compatibility.
+  if (multiDocument) {
+    const hasInvalidReferences = parsed.citations.some(
+      (ref) => !Number.isInteger(ref) || ref < 1 || ref > chunks.length,
+    );
 
-  /// Apply stricter citation validation to multi-document answers.
-// Preserve the existing single-document behavior for compatibility.
-if (multiDocument) {
+    const hasMissingReferences = parsed.found && parsed.citations.length === 0;
 
-  // Every citation must refer to an actual excerpt supplied
-  // to Gemini. Do not silently discard invalid references.
-  const hasInvalidReferences = parsed.citations.some(
-    (ref) =>
-      !Number.isInteger(ref) ||
-      ref < 1 ||
-      ref > chunks.length,
+    const hasUnexpectedReferences =
+      !parsed.found && parsed.citations.length > 0;
+
+    if (
+      hasInvalidReferences ||
+      hasMissingReferences ||
+      hasUnexpectedReferences
+    ) {
+      // Log validation metadata only.
+      // Never expose private document content or answers.
+      console.warn("[RAG STRUCTURED CITATION FAILURE]", {
+        found: parsed.found,
+        citationCount: parsed.citations.length,
+        contextCount: chunks.length,
+        hasInvalidReferences,
+        hasMissingReferences,
+        hasUnexpectedReferences,
+      });
+
+      throw new RagCitationValidationError();
+    }
+  }
+
+  // Remove duplicate references and sort them.
+  // Retain the existing single-document filtering behavior.
+  const refs = parsed.found
+    ? [...new Set(parsed.citations)]
+        .filter(
+          (ref) => Number.isInteger(ref) && ref >= 1 && ref <= chunks.length,
+        )
+        .sort((a, b) => a - b)
+    : [];
+
+  // Supporting quotations are optional extra evidence.
+  // Invalid quotation entries must not invalidate an answer.
+  const quotes = (Array.isArray(parsed.quotes) ? parsed.quotes : []).filter(
+    (item) =>
+      refs.includes(item?.ref) &&
+      typeof item.quote === "string" &&
+      item.quote.trim() &&
+      item.quote.length <= RAG_QUOTE_MAX_CHARS,
   );
 
-  // An answer claiming sufficient evidence must contain
-  // at least one citation.
-  const hasMissingReferences =
-    parsed.found && parsed.citations.length === 0;
-
-  // An answer claiming insufficient evidence should not
-  // return structured citation references.
-  const hasUnexpectedReferences =
-    !parsed.found && parsed.citations.length > 0;
-
-  if (
-  hasInvalidReferences ||
-  hasMissingReferences ||
-  hasUnexpectedReferences
-) {
-  // Temporary diagnostics: log validation metadata only.
-  // Never expose private document content or generated answers.
-  console.warn("[RAG STRUCTURED CITATION FAILURE]", {
+  // Return validated references and usable supporting quotations.
+  return {
+    answer,
     found: parsed.found,
-    citationCount: parsed.citations.length,
-    contextCount: chunks.length,
-    hasInvalidReferences,
-    hasMissingReferences,
-    hasUnexpectedReferences,
-  });
-
-  throw new RagCitationValidationError();
-}
-}
-
-// Remove duplicate references and sort them.
-// The existing filter is retained for single-document
-// backward compatibility.
-const refs = parsed.found
-  ? [...new Set(parsed.citations)]
-      .filter(
-        (ref) =>
-          Number.isInteger(ref) &&
-          ref >= 1 &&
-          ref <= chunks.length,
-      )
-      .sort((a, b) => a - b)
-  : [];
-
-// Return the validated answer and structured references.
-return {
-  answer,
-  found: parsed.found,
-  refs,
-}
+    refs,
+    ...(quotes.length > 0 && {
+      quotes: quotes.map(({ ref, quote }) => ({
+        ref,
+        quote,
+      })),
+    }),
+  };
 }
