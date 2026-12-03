@@ -29,7 +29,13 @@ async function fetchDocuments() {
 }
 export default function RagDocuments() {
   const [requestState, setRequestState] = useState(null);
+
+  // Document currently open in the pdf reader
   const [selectedId, setSelectedId] = useState(null);
+
+  // Documents selected for semantic search and AI answers
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState([]);
+    const [pageRequest, setPageRequest] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const batchRef = useRef(false);
   const uploadInFlightRef = useRef(false);
@@ -41,8 +47,24 @@ export default function RagDocuments() {
     const version = ++requestVersion.current;
     try {
       const documents = await fetchDocuments();
-      if (version === requestVersion.current)
-        setRequestState({ status: "success", documents });
+      if (version === requestVersion.current) {
+  setRequestState({ status: "success", documents });
+  const readyIds = new Set(
+    documents
+      .filter((document) => document.status === "ready")
+      .map((document) => document.document_id),
+  );
+
+  setSelectedDocumentIds((previous) =>
+    previous.filter((id) => readyIds.has(id)),
+  );
+
+  setSelectedId((current) =>
+    documents.some((document) => document.document_id === current)
+      ? current
+      : null,
+  );
+}
     } catch (error) {
       if (version === requestVersion.current)
         setRequestState((previous) => ({
@@ -152,19 +174,29 @@ export default function RagDocuments() {
       setIsUploading(false);
     }
   };
+
   const removeFromList = (id) => {
-    setRequestState((previous) =>
-      previous
-        ? {
-            ...previous,
-            documents: (previous.documents ?? []).filter(
-              (document) => document.document_id !== id,
-            ),
-          }
-        : previous,
-    );
-    setSelectedId((current) => (current === id ? null : current));
-  };
+  setRequestState((previous) =>
+    previous
+      ? {
+          ...previous,
+          documents: (previous.documents ?? []).filter(
+            (document) => document.document_id !== id,
+          ),
+        }
+      : previous,
+  );
+
+  // Close the reader if the active document was deleted.
+  setSelectedId((current) =>
+    current === id ? null : current,
+  );
+
+  // Remove the deleted document from the RAG selection.
+  setSelectedDocumentIds((previous) =>
+    previous.filter((documentId) => documentId !== id),
+  );
+};
   const handleDelete = async (id) => {
     if (batchRef.current || deleteInFlightRef.current)
       return "Another operation is in progress.";
@@ -192,8 +224,90 @@ export default function RagDocuments() {
   };
   const libraryStatus = requestState === null ? "loading" : requestState.status;
   const documents = requestState?.documents ?? [];
+
+  // Only successfully processed documents are eligible for RAG.
+const readyDocuments = documents.filter(
+  (document) => document.status === "ready",
+);
+
+const readyDocumentIds = readyDocuments.map(
+  (document) => document.document_id,
+);
+
+// Derive a valid selection from the current library.
+const validSelectedDocumentIds = selectedDocumentIds.filter(
+  (id) => readyDocumentIds.includes(id),
+);
+
+// Select or deselect one document.
+const handleToggleDocument = (id) => {
+  if (!readyDocumentIds.includes(id)) return;
+
+  setSelectedDocumentIds((previous) =>
+    previous.includes(id)
+      ? previous.filter((documentId) => documentId !== id)
+      : [...previous, id],
+  );
+};
+
+// Select every ready document.
+const handleSelectAllDocuments = () => {
+  setSelectedDocumentIds(readyDocumentIds);
+};
+
+// Clear the RAG selection without closing the reader.
+const handleClearSelection = () => {
+  setSelectedDocumentIds([]);
+};
+
   const selectedDocument =
     documents.find((document) => document.document_id === selectedId) ?? null;
+
+    // Explicit checkbox selection takes priority.
+  // Otherwise, use the active PDF if it is ready.
+const scopeDocumentIds =
+  validSelectedDocumentIds.length > 0
+    ? validSelectedDocumentIds
+    : selectedDocument?.status === "ready"
+      ? [selectedDocument.document_id]
+      : [];
+
+const scopeDocuments = scopeDocumentIds
+  .map((id) =>
+    documents.find(
+      (document) => document.document_id === id,
+    ),
+  )
+  .filter(Boolean);
+
+// Open a document manually and reset the requested page.
+const handleSelectDocument = (id) => {
+  setPageRequest(null);
+  setSelectedId(id);
+};
+
+// Open a specific source document and page.
+const handleOpenSource = (documentId, page) => {
+  const sourceDocument = documents.find(
+    (document) =>
+      document.document_id === documentId &&
+      document.status === "ready",
+  );
+
+  if (!sourceDocument) return;
+
+  if (!Number.isInteger(page) || page < 1) return;
+
+  setSelectedId(documentId);
+
+  setPageRequest((previous) => ({
+    documentId,
+    page,
+    nonce: (previous?.nonce ?? 0) + 1,
+  }));
+};
+
+
   return (
     <div className={styles.ragDocuments}>
       <section
@@ -205,10 +319,7 @@ export default function RagDocuments() {
           Private PDF library
         </h1>
         <p className={styles.ragDocuments__description}>
-          Upload study or reference PDFs to your own workspace. Each file is
-          indexed for semantic search and optional AI answers that cite passages
-          from that document only. File size limits apply on the server; other
-          users never see your uploads.
+          Upload study or reference PDFs to your private workspace.Select ready documents for semantic search and AI-assisted analysis. Open individual PDFs to read and explore their content. Your uploaded documents are private to your account.
         </p>
       </section>
       {requestState?.status === "error" && (
@@ -221,7 +332,11 @@ export default function RagDocuments() {
           status={libraryStatus}
           documents={documents}
           selectedId={selectedDocument ? selectedId : null}
-          onSelect={setSelectedId}
+          onSelect={handleSelectDocument}
+          selectedDocumentIds={validSelectedDocumentIds}
+          onToggleDocument={handleToggleDocument}
+          onSelectAllDocuments={handleSelectAllDocuments}
+          onClearSelection={handleClearSelection}
           isUploading={isUploading}
           onUpload={handleUpload}
           onBatchStart={handleBatchStart}
@@ -229,34 +344,112 @@ export default function RagDocuments() {
           onDelete={handleDelete}
         />
         <section
-          className={styles.ragDocuments__workspace}
-          aria-label="Document workspace"
-        >
-          <WorkspacePanel document={selectedDocument} />
-        </section>
+  className={styles.ragDocuments__workspace}
+  aria-label="Document workspace"
+>
+  <div className={styles.ragDocuments__readyWorkspace}>
+    <WorkspacePanel
+      document={selectedDocument}
+      pageRequest={
+        pageRequest?.documentId === selectedId
+          ? pageRequest
+          : null
+      }
+    />
+
+    <RagSearchPanel
+      documents={scopeDocuments}
+      availableDocuments={readyDocuments}
+      onOpenSource={handleOpenSource}
+      disabled={libraryStatus !== "success"}
+    />
+
+    <RagAskPanel
+      documents={scopeDocuments}
+      availableDocuments={readyDocuments}
+      onOpenSource={handleOpenSource}
+      disabled={libraryStatus !== "success"}
+    />
+  </div>
+</section>
       </div>
     </div>
   );
 }
-function WorkspacePanel({ document }) {
-  if (!document)
+// function WorkspacePanel({ document }) {
+//   if (!document)
+//     return (
+//       <div className={styles.ragDocuments__notice}>
+//         Choose a document from the library to open the reader, run semantic
+//         search over its text, and ask questions with AI-assisted answers
+//         grounded in that file.
+//       </div>
+//     );
+//   if (document.status === "failed")
+//     return (
+//       <div
+//         className={`${styles.ragDocuments__notice} ${styles["ragDocuments__notice--failed"]}`}
+//         role="status"
+//       >
+//         <p>
+//           This document could not be processed. Current status:{" "}
+//           <strong>failed</strong>.
+//         </p>
+//         {document.error_message && (
+//           <p className={styles.ragDocuments__failureReason}>
+//             {document.error_message}
+//           </p>
+//         )}
+//       </div>
+//     );
+//   if (document.status !== "ready")
+//     return (
+//       <div className={styles.ragDocuments__notice} role="status">
+//         <p>
+//           This document is not ready for preview or AI tools. Current status:{" "}
+//           <strong>{document.status}</strong>.
+//         </p>
+//       </div>
+//     );
+//   return <ReadyWorkspace key={document.document_id} document={document} />;
+// }
+// function ReadyWorkspace({ document }) {
+//   const [pageRequest, setPageRequest] = useState(null);
+//   const openPage = (page) =>
+//     setPageRequest((previous) => ({ page, nonce: (previous?.nonce ?? 0) + 1 }));
+//   return (
+//     <div className={styles.ragDocuments__readyWorkspace}>
+//       <RagReader document={document} pageRequest={pageRequest} />
+//       <RagSearchPanel document={document} />
+//       <RagAskPanel document={document} onOpenPage={openPage} />
+//     </div>
+//   );
+// }
+
+function WorkspacePanel({ document, pageRequest }) {
+  if (!document) {
     return (
       <div className={styles.ragDocuments__notice}>
-        Choose a document from the library to open the reader, run semantic
-        search over its text, and ask questions with AI-assisted answers
-        grounded in that file.
+        Click a document title in the library to open
+        its PDF preview. Use the checkboxes to select
+        documents for semantic search and AI analysis.
       </div>
     );
-  if (document.status === "failed")
+  }
+
+  if (document.status === "failed") {
     return (
       <div
-        className={`${styles.ragDocuments__notice} ${styles["ragDocuments__notice--failed"]}`}
+        className={`${styles.ragDocuments__notice} ${
+          styles["ragDocuments__notice--failed"]
+        }`}
         role="status"
       >
         <p>
-          This document could not be processed. Current status:{" "}
-          <strong>failed</strong>.
+          This document could not be processed.
+          Current status: <strong>failed</strong>.
         </p>
+
         {document.error_message && (
           <p className={styles.ragDocuments__failureReason}>
             {document.error_message}
@@ -264,26 +457,28 @@ function WorkspacePanel({ document }) {
         )}
       </div>
     );
-  if (document.status !== "ready")
+  }
+
+  if (document.status !== "ready") {
     return (
-      <div className={styles.ragDocuments__notice} role="status">
+      <div
+        className={styles.ragDocuments__notice}
+        role="status"
+      >
         <p>
-          This document is not ready for preview or AI tools. Current status:{" "}
+          This document is not ready for preview or AI
+          tools. Current status:{" "}
           <strong>{document.status}</strong>.
         </p>
       </div>
     );
-  return <ReadyWorkspace key={document.document_id} document={document} />;
-}
-function ReadyWorkspace({ document }) {
-  const [pageRequest, setPageRequest] = useState(null);
-  const openPage = (page) =>
-    setPageRequest((previous) => ({ page, nonce: (previous?.nonce ?? 0) + 1 }));
+  }
+
   return (
-    <div className={styles.ragDocuments__readyWorkspace}>
-      <RagReader document={document} pageRequest={pageRequest} />
-      <RagSearchPanel document={document} />
-      <RagAskPanel document={document} onOpenPage={openPage} />
-    </div>
+    <RagReader
+      key={document.document_id}
+      document={document}
+      pageRequest={pageRequest}
+    />
   );
 }
