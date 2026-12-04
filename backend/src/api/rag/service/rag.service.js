@@ -118,6 +118,32 @@ export async function countDocumentsForUser(userId) {
   return Number(rows[0]?.total ?? 0);
 }
 
+/**
+ * Find a document with the same PDF hash in one user's library.
+ *
+ * @param {number|string} userId
+ * @param {string} fileHash
+ * @returns {Promise<object|null>}
+ */
+export async function findDocumentByHashForUser(userId, fileHash) {
+  const ownerId = toPositiveInt(userId);
+  const normalizedHash = String(fileHash ?? "").trim().toLowerCase();
+
+  if (!ownerId || !/^[a-f0-9]{64}$/.test(normalizedHash)) {
+    return null;
+  }
+
+  const rows = await safeExecute(
+    `SELECT document_id, title, status
+     FROM documents
+     WHERE user_id = ? AND file_hash = ?
+     LIMIT 1`,
+    [ownerId, normalizedHash],
+  );
+
+  return rows[0] ?? null;
+}
+
 // -----------------------------------------------------------------------------
 // Read endpoints (Stage 2)
 // -----------------------------------------------------------------------------
