@@ -7,7 +7,11 @@ import {
   NotFoundError,
   ServiceUnavailableError,
 } from '../../../utils/errors/index.js';
-import { removeUploadedFile, resolveStoragePath } from '../rag.upload.config.js';
+import {
+  calculateFileHash,
+  removeUploadedFile,
+  resolveStoragePath,
+} from "../rag.upload.config.js";
 import {
   answerFromRagChunksService,
   embedDocumentChunks,
@@ -335,11 +339,11 @@ const toDocumentTitle = (originalName) => {
   return (base || 'document.pdf').slice(0, 512);
 };
 
-const insertProcessingDocument = async ({ userId, title, storagePath, byteSize }) => {
+const insertProcessingDocument = async ({ userId, title, storagePath, byteSize, fileHash }) => {
   const result = await safeExecute(
-    `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, status)
-     VALUES (?, ?, 'application/pdf', ?, ?, 'processing')`,
-    [userId, title, storagePath, byteSize],
+    `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, file_hash, status)
+     VALUES (?, ?, 'application/pdf', ?, ?, ?, 'processing')`,
+    [userId, title, storagePath, byteSize, fileHash],
   );
   return result.insertId;
 };
@@ -522,6 +526,18 @@ export async function createDocumentFromUploadService(
       throw new BadRequestError('Upload was not stored in the expected location.');
     }
 
+    const fileHash = await calculateFileHash(file.path);
+    const duplicateDocument = await findDocumentByHashForUser(
+      ownerId,
+      fileHash,
+    );
+
+    if (duplicateDocument) {
+      throw new BadRequestError(
+        `This PDF has already been uploaded as "${duplicateDocument.title}".`,
+      );
+    }
+
     const count = await countDocumentsForUser(ownerId);
     if (count >= RAG_MAX_PDFS_PER_USER) {
       throw new BadRequestError(
@@ -534,6 +550,7 @@ export async function createDocumentFromUploadService(
       title: toDocumentTitle(file.originalname),
       storagePath,
       byteSize: file.size,
+      fileHash,
     });
 
     try {
