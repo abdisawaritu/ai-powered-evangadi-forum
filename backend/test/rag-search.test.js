@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, test } from "node:test";
 import express from "express";
+import { withActiveAccount } from "../test-support/active-account.js";
 
 // Test-only settings (set before modules read them; dotenv never overrides).
 process.env.JWT_SECRET ||= "rag-search-test-secret";
@@ -112,7 +113,7 @@ const defaultChunks = [
 /** Fake documents + chunk/vector JOIN that honours the WHERE clause. */
 const createFakeDb = ({ documents = defaultDocuments, chunks = defaultChunks, failOn } = {}) => {
   const calls = [];
-  db.execute = async (rawSql, params) => {
+  db.execute = withActiveAccount(async (rawSql, params) => {
     const sql = rawSql.replace(/\s+/g, " ").trim();
     calls.push({ sql, params });
     if (sql.includes("FROM documents WHERE document_id = ? AND user_id = ? LIMIT 1")) {
@@ -130,7 +131,7 @@ const createFakeDb = ({ documents = defaultDocuments, chunks = defaultChunks, fa
       return [rows, undefined];
     }
     throw new Error(`Unexpected SQL in test: ${sql}`);
-  };
+  });
   return calls;
 };
 
@@ -295,9 +296,9 @@ test("a ready document without chunk vectors returns empty results without calli
 // ---------------------------------------------------------------------------
 
 const failIfCalled = () => {
-  db.execute = async () => {
+  db.execute = withActiveAccount(async () => {
     throw new Error("database must not be called");
-  };
+  });
   geminiEmbeddingTransport.requestEmbeddings = async () => {
     throw new Error("Gemini must not be called");
   };

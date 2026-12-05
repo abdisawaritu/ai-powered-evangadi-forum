@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
+import { withActiveAccount } from "../test-support/active-account.js";
 
 // Test-only settings (set before modules read them; dotenv never overrides).
 process.env.JWT_SECRET ||= "rag-file-delete-test-secret";
@@ -130,7 +131,7 @@ const createFakeDb = ({ documents = [], chunks = [], vectors = [], failOn } = {}
     throw new Error(`Unexpected SQL in test: ${sql}`);
   };
 
-  db.execute = async (sql, params) => run(sql, params, null);
+  db.execute = withActiveAccount(async (sql, params) => run(sql, params, null));
   db.getConnection = async () => {
     state.connections += 1;
     const tx = { ops: [] };
@@ -155,9 +156,9 @@ const createFakeDb = ({ documents = [], chunks = [], vectors = [], failOn } = {}
 };
 
 const failIfCalled = () => {
-  db.execute = async () => {
+  db.execute = withActiveAccount(async () => {
     throw new Error("database must not be called");
-  };
+  });
   db.getConnection = async () => {
     throw new Error("database must not be called");
   };

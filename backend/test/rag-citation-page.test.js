@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
+import { withActiveAccount } from "../test-support/active-account.js";
 
 process.env.JWT_SECRET ||= "rag-citation-test-secret";
 process.env.RAG_SEARCH_THRESHOLD = "0.45";
@@ -171,14 +172,14 @@ test("repeated text is resolved inside the cited chunk's own pages", () => {
 // ---------------------------------------------------------------------------
 
 const ask = async ({ reply, storagePath = "7/three.pdf" }) => {
-  db.execute = async (sql) => {
+  db.execute = withActiveAccount(async (sql) => {
     if (sql.includes("FROM documents WHERE")) {
       return [[{ document_id: 5, user_id: 7, title: "three.pdf", mime_type: "application/pdf", storage_path: storagePath, byte_size: 1, status: "ready" }]];
     }
     return [
       chunks.map((c) => ({ ...c, chunk_id: 100 + c.chunk_index, embedding: JSON.stringify(vector) })),
     ];
-  };
+  });
   geminiEmbeddingTransport.requestEmbeddings = async (texts) => texts.map(() => vector);
   geminiTextTransport.generateJson = async () => JSON.stringify(reply);
   const response = await fetch(

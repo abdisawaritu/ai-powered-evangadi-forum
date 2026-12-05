@@ -47,9 +47,9 @@ export default function RagAnswerBody({ children }) {
           hr: ({ node: _n, ...props }) => (
             <hr className={styles.hr} {...props} />
           ),
-          pre: ({ node: _n, children: preChildren }) => (
+          pre: ({ children: preChildren }) => (
             <CodeBlock>{preChildren}</CodeBlock>
-          ),
+),
           code: ({ node: _n, className, children, ...props }) => {
             const isFence = Boolean(className?.trim());
             if (isFence) {

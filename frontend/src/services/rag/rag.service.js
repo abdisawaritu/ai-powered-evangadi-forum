@@ -1,7 +1,9 @@
 import { apiClient } from "../core/api.client.js";
 
 /**
- * RAG (Knowledge Base) API — the seven endpoints under /api/rag/documents.
+ * RAG (Knowledge Base) API — nine endpoints supporting
+ * document management, single-document RAG and multi-document RAG.
+ *
  * Contract: backend/docs/RAG_API_FRONTEND_INTEGRATION.md.
  *
  * Authentication comes from `apiClient` (Bearer token interceptor, 401 → /auth).
@@ -13,7 +15,12 @@ export const RAG_QUERY_TIMEOUT_MS = 60_000; // Gemini answer generation
 export const RAG_SEARCH_TIMEOUT_MS = 30_000; // Gemini query embedding
 export const RAG_FILE_TIMEOUT_MS = 60_000; // PDF download (up to 10 MB)
 
+// Multi-document RAG timeouts
+export const RAG_MULTI_SEARCH_TIMEOUT_MS = 30_000;
+export const RAG_MULTI_QUERY_TIMEOUT_MS = 120_000;
+
 const BASE_PATH = "/api/rag/documents";
+const MULTI_DOCUMENT_BASE_PATH = "/api/rag";
 
 const documentPath = (id) => `${BASE_PATH}/${encodeURIComponent(id)}`;
 
@@ -97,6 +104,54 @@ async function queryDocument(id, query) {
 }
 
 /**
+ * POST /api/rag/search
+ * Retrieve relevant excerpts across selected documents.
+ *
+ * @param {number[]} documentIds
+ * @param {string} query
+ * @param {number} [k] Number of chunks to retrieve
+ */
+async function searchAcrossDocuments(documentIds, query, k) {
+  const response = await apiClient.post(
+    `${MULTI_DOCUMENT_BASE_PATH}/search`,
+    {
+      documentIds,
+      query,
+      k,
+    },
+    {
+      timeout: RAG_MULTI_SEARCH_TIMEOUT_MS,
+    },
+  );
+
+  return response.data;
+}
+
+/**
+ * POST /api/rag/query
+ * Generate a grounded AI answer across selected documents.
+ *
+ * @param {number[]} documentIds
+ * @param {string} query
+ * @param {number} [k] Number of chunks to retrieve
+ */
+async function queryAcrossDocuments(documentIds, query, k) {
+  const response = await apiClient.post(
+    `${MULTI_DOCUMENT_BASE_PATH}/query`,
+    {
+      documentIds,
+      query,
+      k,
+    },
+    {
+      timeout: RAG_MULTI_QUERY_TIMEOUT_MS,
+    },
+  );
+
+  return response.data;
+}
+
+/**
  * GET /api/rag/documents/:id/file → the PDF as a Blob (application/pdf).
  * Use with `URL.createObjectURL(blob)`; revoke the URL when done.
  * On failure the axios error is rethrown with `error.response.data` parsed to
@@ -130,11 +185,18 @@ async function deleteDocument(id) {
  * including status and response.
  */
 export const ragService = {
+  // Document management
   getDocuments,
   getDocument,
   uploadDocument,
-  searchDocument,
-  queryDocument,
   getDocumentFile,
   deleteDocument,
+
+  // Single-document RAG
+  searchDocument,
+  queryDocument,
+
+  // Multi-document RAG
+  searchAcrossDocuments,
+  queryAcrossDocuments,
 };

@@ -1,14 +1,26 @@
+
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import RagUploadBox from "./RagUploadBox.jsx";
 import styles from "./RagLibrary.module.css";
 
-/** Badge text + style per backend `status` ("ready" | "processing" | "failed"). */
 const STATUS_BADGES = {
-  ready: { label: "Ready", className: "ragLibrary__badge--ready" },
-  processing: { label: "Processing", className: "ragLibrary__badge--processing" },
-  pending: { label: "Pending", className: "ragLibrary__badge--processing" },
-  failed: { label: "Failed", className: "ragLibrary__badge--failed" },
+  ready: {
+    label: "Ready",
+    className: "ragLibrary__badge--ready",
+  },
+  processing: {
+    label: "Processing",
+    className: "ragLibrary__badge--processing",
+  },
+  pending: {
+    label: "Pending",
+    className: "ragLibrary__badge--processing",
+  },
+  failed: {
+    label: "Failed",
+    className: "ragLibrary__badge--failed",
+  },
 };
 
 export function RagStatusBadge({ status }) {
@@ -16,160 +28,339 @@ export function RagStatusBadge({ status }) {
     label: status || "Unknown",
     className: "ragLibrary__badge--neutral",
   };
+
   return (
-    <span className={`${styles.ragLibrary__badge} ${styles[badge.className]}`}>
+    <span
+      className={`${styles.ragLibrary__badge} ${styles[badge.className]}`}
+    >
       {badge.label}
     </span>
   );
 }
 
-/**
- * Left "Library" panel of the Knowledge Base page.
- * Presentational: the page owns loading, documents and selection.
- *
- * @param {{
- *   status: "loading" | "error" | "success",
- *   documents: Array<{ document_id: number, title: string, status: string }>,
- *   selectedId: number | null,
- *   onSelect: (documentId: number) => void,
- *   isUploading: boolean,
- *   onUpload: (file: File) => Promise<string>, // "" on success, else error message
- *   onDelete: (documentId: number) => Promise<string>, // "" on success, else error message
- * }} props
- */
 export default function RagLibrary({
   status,
   documents,
   selectedId,
   onSelect,
+  selectedDocumentIds = [],
+  onToggleDocument,
+  onSelectAllDocuments,
+  onClearSelection,
   isUploading,
   onUpload,
+  onBatchStart,
+  onBatchComplete,
   onDelete,
 }) {
-  // Inline delete confirmation (decision 3: no window.confirm).
+  // Existing document deletion state.
   const [confirmingId, setConfirmingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
-  const [deleteError, setDeleteError] = useState(null); // { id, message }
+  const [deleteError, setDeleteError] = useState(null);
 
-  const askToDelete = (documentId) => {
+  // Derived selection information.
+  const readyCount = documents.filter(
+    (document) => document.status === "ready",
+  ).length;
+
+  const selectedCount = selectedDocumentIds.length;
+
+  const selectionDisabled =
+    isUploading ||
+    deletingId !== null ||
+    status !== "success";
+
+  const allReadySelected =
+    readyCount > 0 && selectedCount === readyCount;
+
+  const askToDelete = (id) => {
     setDeleteError(null);
-    setConfirmingId(documentId);
+    setConfirmingId(id);
   };
 
-  const confirmDelete = async (documentId) => {
-    if (deletingId !== null) return; // one delete at a time
-    setDeletingId(documentId);
-    const error = await onDelete(documentId);
-    setDeletingId(null);
-    if (error) {
-      setDeleteError({ id: documentId, message: error });
-    } else {
-      setConfirmingId(null);
+  const confirmDelete = async (id) => {
+    if (deletingId !== null || isUploading) return;
+
+    setDeletingId(id);
+
+    try {
+      const error = await onDelete(id);
+
+      if (error) {
+        setDeleteError({ id, message: error });
+      } else {
+        setConfirmingId(null);
+      }
+    } catch {
+      setDeleteError({
+        id,
+        message: "Could not delete the document.",
+      });
+    } finally {
+      setDeletingId(null);
     }
   };
 
   return (
-    <section className={styles.ragLibrary} aria-labelledby="rag-library-title">
+    <section
+      className={styles.ragLibrary}
+      aria-labelledby="rag-library-title"
+    >
       <header className={styles.ragLibrary__header}>
-        <h2 className={styles.ragLibrary__title} id="rag-library-title">
+        <h2
+          className={styles.ragLibrary__title}
+          id="rag-library-title"
+        >
           Library
         </h2>
+
         <p className={styles.ragLibrary__subtitle}>
-          Add PDFs here. Processing runs once per upload.
+          Add PDFs here. Files are uploaded one at a time.
         </p>
       </header>
 
-      <RagUploadBox isUploading={isUploading} onUpload={onUpload} />
+      {/* Existing multiple PDF upload functionality */}
+      <div className={styles.ragLibrary__section}>
+        <h3 className={styles.ragLibrary__sectionTitle}>
+          Upload Queue
+        </h3>
 
-      {status === "loading" ? (
-        <p className={styles.ragLibrary__message} role="status">
-          Loading your library...
-        </p>
-      ) : documents.length === 0 ? (
-        <p className={styles.ragLibrary__message}>
-          Your library is empty. Upload a PDF to index it for search and Q&amp;A.
-        </p>
-      ) : (
-        <ul className={styles.ragLibrary__list}>
-          {documents.map((document) => {
-            const id = document.document_id;
-            const isSelected = id === selectedId;
-            const isConfirming = id === confirmingId;
-            const isDeleting = id === deletingId;
-            return (
-              <li
-                key={id}
-                className={`${styles.ragLibrary__item} ${
-                  isSelected ? styles["ragLibrary__item--selected"] : ""
-                }`}
-              >
-                <div className={styles.ragLibrary__itemRow}>
-                  <button
-                    type="button"
-                    className={styles.ragLibrary__selectButton}
-                    aria-pressed={isSelected}
-                    onClick={() => onSelect(id)}
-                  >
-                    <span className={styles.ragLibrary__itemTitle}>
-                      {document.title}
-                    </span>
-                    <RagStatusBadge status={document.status} />
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.ragLibrary__deleteButton}
-                    aria-label={`Delete ${document.title}`}
-                    title="Delete document"
-                    onClick={() => askToDelete(id)}
-                    disabled={deletingId !== null || isConfirming}
-                  >
-                    <Trash2 size={15} aria-hidden />
-                  </button>
-                </div>
+        <RagUploadBox
+          isUploading={isUploading}
+          isDeleting={
+            deletingId !== null || status === "loading"
+          }
+          onUpload={onUpload}
+          onBatchStart={onBatchStart}
+          onBatchComplete={onBatchComplete}
+        />
+      </div>
 
-                {isConfirming && (
-                  <div
-                    className={styles.ragLibrary__confirm}
-                    role="group"
-                    aria-label={`Confirm deleting ${document.title}`}
+      {/* Persistent document library */}
+      <div className={styles.ragLibrary__section}>
+        <div className={styles.ragLibrary__sectionHeader}>
+          <h3 className={styles.ragLibrary__sectionTitle}>
+            My Documents
+          </h3>
+
+          <span className={styles.ragLibrary__documentCount}>
+            {documents.length} documents
+          </span>
+        </div>
+
+        {status === "loading" ? (
+          <p
+            className={styles.ragLibrary__message}
+            role="status"
+          >
+            Loading your library...
+          </p>
+        ) : status === "error" && documents.length === 0 ? (
+          <p className={styles.ragLibrary__message}>
+            Library unavailable. Refresh the page to try again.
+          </p>
+        ) : documents.length === 0 ? (
+          <p className={styles.ragLibrary__message}>
+            Your library is empty. Upload a PDF to index it
+            for search and Q&amp;A.
+          </p>
+        ) : (
+          <>
+            {/* Multiple document selection controls */}
+            <div className={styles.ragLibrary__selectionPanel}>
+              <div className={styles.ragLibrary__selectionSummary}>
+                <span
+                  className={styles.ragLibrary__selectionCount}
+                  role="status"
+                >
+                  {selectedCount} of {readyCount} ready selected
+                </span>
+
+                <span className={styles.ragLibrary__selectionHint}>
+                  Select documents for AI analysis.
+                  Click a title to open the reader.
+                </span>
+              </div>
+
+              <div className={styles.ragLibrary__selectionActions}>
+                <button
+                  type="button"
+                  className={styles.ragLibrary__selectionButton}
+                  onClick={onSelectAllDocuments}
+                  disabled={
+                    selectionDisabled ||
+                    readyCount === 0 ||
+                    allReadySelected
+                  }
+                >
+                  Select all ready
+                </button>
+
+                <button
+                  type="button"
+                  className={styles.ragLibrary__selectionButton}
+                  onClick={onClearSelection}
+                  disabled={
+                    selectionDisabled || selectedCount === 0
+                  }
+                >
+                  Clear selection
+                </button>
+              </div>
+            </div>
+
+            {/* Document list */}
+            <ul className={styles.ragLibrary__list}>
+              {documents.map((document) => {
+                const id = document.document_id;
+
+                const isActive = id === selectedId;
+                const isChecked =
+                  selectedDocumentIds.includes(id);
+
+                const isReady = document.status === "ready";
+                const isConfirming = id === confirmingId;
+                const isDeleting = id === deletingId;
+
+                return (
+                  <li
+                    key={id}
+                    className={[
+                      styles.ragLibrary__item,
+                      isActive
+                        ? styles["ragLibrary__item--selected"]
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                   >
-                    <p className={styles.ragLibrary__confirmText}>
-                      Delete this document? This cannot be undone.
-                    </p>
-                    <div className={styles.ragLibrary__confirmActions}>
+                    <div className={styles.ragLibrary__itemRow}>
+                      {/* Independent RAG selection */}
+                      <input
+                        type="checkbox"
+                        className={styles.ragLibrary__checkbox}
+                        checked={isChecked}
+                        disabled={
+                          !isReady ||
+                          selectionDisabled ||
+                          isConfirming
+                        }
+                        onChange={() => onToggleDocument(id)}
+                        aria-label={`Select ${document.title} for AI analysis`}
+                        title={
+                          isReady
+                            ? "Select for AI analysis"
+                            : "Only ready documents can be selected"
+                        }
+                      />
+
+                      {/* Independent PDF reader navigation */}
                       <button
                         type="button"
-                        className={styles.ragLibrary__cancelButton}
-                        onClick={() => {
-                          setConfirmingId(null);
-                          setDeleteError(null);
-                        }}
-                        disabled={isDeleting}
+                        className={styles.ragLibrary__selectButton}
+                        aria-pressed={isActive}
+                        onClick={() => onSelect(id)}
+                        title="Open document"
                       >
-                        Cancel
+                        <span
+                          className={styles.ragLibrary__itemTitle}
+                        >
+                          {document.title}
+                        </span>
+
+                        <RagStatusBadge
+                          status={document.status}
+                        />
                       </button>
+
+                      {/* Existing document deletion */}
                       <button
                         type="button"
-                        className={styles.ragLibrary__confirmDeleteButton}
-                        onClick={() => confirmDelete(id)}
-                        disabled={deletingId !== null}
-                        aria-busy={isDeleting}
+                        className={styles.ragLibrary__deleteButton}
+                        aria-label={`Delete ${document.title}`}
+                        title="Permanently delete document"
+                        onClick={() => askToDelete(id)}
+                        disabled={
+                          isUploading ||
+                          deletingId !== null ||
+                          isConfirming
+                        }
                       >
-                        {isDeleting ? "Deleting..." : "Delete"}
+                        <Trash2 size={15} aria-hidden />
                       </button>
                     </div>
-                    {deleteError?.id === id && (
-                      <p className={styles.ragLibrary__deleteError} role="alert">
-                        {deleteError.message}
-                      </p>
+
+                    {isConfirming && (
+                      <div
+                        className={styles.ragLibrary__confirm}
+                        role="group"
+                        aria-label={`Confirm deleting ${document.title}`}
+                      >
+                        <p
+                          className={
+                            styles.ragLibrary__confirmText
+                          }
+                        >
+                          Delete this document? This cannot
+                          be undone.
+                        </p>
+
+                        <div
+                          className={
+                            styles.ragLibrary__confirmActions
+                          }
+                        >
+                          <button
+                            type="button"
+                            className={
+                              styles.ragLibrary__cancelButton
+                            }
+                            onClick={() => {
+                              setConfirmingId(null);
+                              setDeleteError(null);
+                            }}
+                            disabled={isDeleting}
+                          >
+                            Cancel
+                          </button>
+
+                          <button
+                            type="button"
+                            className={
+                              styles.ragLibrary__confirmDeleteButton
+                            }
+                            onClick={() => confirmDelete(id)}
+                            disabled={
+                              isUploading ||
+                              deletingId !== null
+                            }
+                            aria-busy={isDeleting}
+                          >
+                            {isDeleting
+                              ? "Deleting..."
+                              : "Delete"}
+                          </button>
+                        </div>
+
+                        {deleteError?.id === id && (
+                          <p
+                            className={
+                              styles.ragLibrary__deleteError
+                            }
+                            role="alert"
+                          >
+                            {deleteError.message}
+                          </p>
+                        )}
+                      </div>
                     )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
     </section>
   );
 }

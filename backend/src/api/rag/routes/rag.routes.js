@@ -10,11 +10,15 @@ import {
   getDocumentFileController,
   searchInDocumentController,
   queryDocumentController,
+  searchAcrossDocumentsController,
+  queryAcrossDocumentsController,
 } from "../controller/rag.controller.js";
 import {
   documentIdParamValidation,
   searchInDocumentValidation,
   queryDocumentBodyValidation,
+  multiDocumentSearchValidation,
+  multiDocumentQueryValidation,
 } from "../validations/rag.validation.js";
 
 const router = express.Router();
@@ -36,7 +40,7 @@ const uploadSinglePdf = (req, res, next) => {
  *       for anonymous requests); the signature check runs before processing.
  */
 router.post(
-  '/documents',
+  "/documents",
   authenticateUser,
   uploadSinglePdf,
   requireValidPdfUpload,
@@ -48,7 +52,7 @@ router.post(
  * @desc Stream PDF for preview (register before generic :documentId GET)
  */
 router.get(
-  '/documents/:documentId/file',
+  "/documents/:documentId/file",
   authenticateUser,
   documentIdParamValidation,
   getDocumentFileController,
@@ -58,7 +62,7 @@ router.get(
  * @route GET /api/rag/documents/:documentId/search
  */
 router.get(
-  '/documents/:documentId/search',
+  "/documents/:documentId/search",
   authenticateUser,
   searchInDocumentValidation,
   searchInDocumentController,
@@ -68,7 +72,7 @@ router.get(
  * @route POST /api/rag/documents/:documentId/query
  */
 router.post(
-  '/documents/:documentId/query',
+  "/documents/:documentId/query",
   authenticateUser,
   queryDocumentBodyValidation,
   queryDocumentController,
@@ -78,7 +82,7 @@ router.post(
  * @route GET /api/rag/documents/:documentId
  */
 router.get(
-  '/documents/:documentId',
+  "/documents/:documentId",
   authenticateUser,
   documentIdParamValidation,
   getDocumentMetaController,
@@ -88,7 +92,7 @@ router.get(
  * @route DELETE /api/rag/documents/:documentId
  */
 router.delete(
-  '/documents/:documentId',
+  "/documents/:documentId",
   authenticateUser,
   documentIdParamValidation,
   deleteDocumentController,
@@ -97,9 +101,32 @@ router.delete(
 /**
  * @route GET /api/rag/documents
  */
-router.get('/documents', authenticateUser, listDocumentsController);
+router.get("/documents", authenticateUser, listDocumentsController);
+
+// --------------------------------------------------
+// Multi-document RAG endpoints
+// --------------------------------------------------
+
+/**
+ * Search for relevant excerpts across selected documents.
+ * Requires authentication and a valid request body.
+ */
+router.post(
+  "/search",
+  authenticateUser,
+  multiDocumentSearchValidation,
+  searchAcrossDocumentsController,
+);
+
+/**
+ * Generate a grounded AI answer across selected documents.
+ * Returns the answer and traceable source citations.
+ */
+router.post(
+  "/query",
+  authenticateUser,
+  multiDocumentQueryValidation,
+  queryAcrossDocumentsController,
+);
 
 export default router;
-
-
-

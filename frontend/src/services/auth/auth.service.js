@@ -23,6 +23,15 @@ async function register(userData) {
   }
 }
 
+async function getCurrentUser() {
+  try {
+    const response = await apiClient.get("/api/auth/me");
+    return response.data?.user ?? null;
+  } catch (error) {
+    throw handleAuthError(error);
+  }
+}
+
 function getStoredToken() {
   return localStorage.getItem("token");
 }
@@ -77,6 +86,7 @@ function handleAuthError(error) {
 export const authService = {
   login,
   register,
+  getCurrentUser,
   getStoredToken,
   getStoredUser,
   logout,

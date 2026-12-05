@@ -344,6 +344,9 @@ const insertProcessingDocument = async ({ userId, title, storagePath, byteSize, 
     `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, file_hash, status)
      VALUES (?, ?, 'application/pdf', ?, ?, ?, 'processing')`,
     [userId, title, storagePath, byteSize, fileHash],
+    `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, status)
+    VALUES (?, ?, 'application/pdf', ?, ?, 'processing')`,
+    [userId, title, storagePath, byteSize],
   );
   return result.insertId;
 };
