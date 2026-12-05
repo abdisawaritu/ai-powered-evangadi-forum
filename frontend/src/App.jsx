@@ -1,5 +1,5 @@
 /**
- * Route map: public pages live outside `Layout`; forum tools use `Layout` + `ProtectedRoute`.
+ * Route map: public pages live outside `Layout`; forum tools use `ProtectedRoute`.
  * Add new `<Route>` entries here, then wire navigation in `Sidebar.jsx` and
  * `Layout.jsx` (`getTitle` / `getSubtitle`) so the shell stays in sync.
  */
@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./contexts/AuthContext";
 import Layout from "./components/Layout/Layout";
 import ProtectedRoute from "./components/ProtectedRoute/ProtectedRoute";
+import RoleProtectedRoute from "./components/ProtectedRoute/RoleProtectedRoute";
 import Auth from "./pages/Auth/Auth";
 import Dashboard from "./pages/Dashboard/Dashboard";
 import Landing from "./pages/Landing/Landing";
@@ -14,6 +15,7 @@ import MyQuestions from "./pages/MyQuestions/MyQuestions";
 import PostQuestion from "./pages/PostQuestion/PostQuestion";
 import QuestionDetails from "./pages/QuestionDetails/QuestionDetails";
 import RagDocuments from "./pages/RagDocuments/RagDocuments";
+import Admin from "./pages/Admin/Admin";
 
 function App() {
   return (
@@ -64,6 +66,14 @@ function App() {
                 <ProtectedRoute>
                   <RagDocuments />
                 </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <RoleProtectedRoute allowedRoles={["admin"]}>
+                  <Admin />
+                </RoleProtectedRoute>
               }
             />
           </Route>

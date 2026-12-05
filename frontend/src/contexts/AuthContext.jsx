@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { authService } from "./../services/auth/auth.service";
 import { useNavigate } from "react-router-dom";
 
@@ -42,6 +42,21 @@ export function AuthProvider({ children }) {
     setUser(null);
     navigate("/auth");
   }
+
+  useEffect(() => {
+    if (!authService.getStoredToken()) return;
+
+    authService
+      .getCurrentUser()
+      .then((liveUser) => {
+        if (!liveUser) return;
+        setUser(liveUser);
+        localStorage.setItem("user", JSON.stringify(liveUser));
+      })
+      .catch(() => {});
+  }, []);
+
+  // Refresh the stored user role from the backend whenever an authenticated session is restored.
 
   return (
     <AuthContext.Provider

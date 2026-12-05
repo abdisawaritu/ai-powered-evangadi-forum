@@ -111,6 +111,21 @@ export const hasPdfSignature = async (filePath) => {
   }
 };
 
+/**
+ * Generate a SHA-256 fingerprint from the complete PDF content.
+ *
+ * The same file always produces the same 64-character hexadecimal hash,
+ * even when the filename is changed.
+ *
+ * @param {string} filePath
+ * @returns {Promise<string>}
+ */
+export const calculateFileHash = async (filePath) => {
+  const fileBuffer = await fs.readFile(filePath);
+
+  return crypto.createHash('sha256').update(fileBuffer).digest('hex');
+};
+
 /** Delete an uploaded file, ignoring "already gone" and cleanup errors. */
 export const removeUploadedFile = async (filePath) => {
   if (!filePath) return;

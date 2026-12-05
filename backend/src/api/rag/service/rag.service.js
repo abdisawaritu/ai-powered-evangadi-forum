@@ -7,7 +7,11 @@ import {
   NotFoundError,
   ServiceUnavailableError,
 } from '../../../utils/errors/index.js';
-import { removeUploadedFile, resolveStoragePath } from '../rag.upload.config.js';
+import {
+  calculateFileHash,
+  removeUploadedFile,
+  resolveStoragePath,
+} from "../rag.upload.config.js";
 import {
   answerFromRagChunksService,
   embedDocumentChunks,
@@ -116,6 +120,32 @@ export async function countDocumentsForUser(userId) {
     [userId],
   );
   return Number(rows[0]?.total ?? 0);
+}
+
+/**
+ * Find a document with the same PDF hash in one user's library.
+ *
+ * @param {number|string} userId
+ * @param {string} fileHash
+ * @returns {Promise<object|null>}
+ */
+export async function findDocumentByHashForUser(userId, fileHash) {
+  const ownerId = toPositiveInt(userId);
+  const normalizedHash = String(fileHash ?? "").trim().toLowerCase();
+
+  if (!ownerId || !/^[a-f0-9]{64}$/.test(normalizedHash)) {
+    return null;
+  }
+
+  const rows = await safeExecute(
+    `SELECT document_id, title, status
+     FROM documents
+     WHERE user_id = ? AND file_hash = ?
+     LIMIT 1`,
+    [ownerId, normalizedHash],
+  );
+
+  return rows[0] ?? null;
 }
 
 // -----------------------------------------------------------------------------
@@ -309,10 +339,13 @@ const toDocumentTitle = (originalName) => {
   return (base || 'document.pdf').slice(0, 512);
 };
 
-const insertProcessingDocument = async ({ userId, title, storagePath, byteSize }) => {
+const insertProcessingDocument = async ({ userId, title, storagePath, byteSize, fileHash }) => {
   const result = await safeExecute(
+    `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, file_hash, status)
+     VALUES (?, ?, 'application/pdf', ?, ?, ?, 'processing')`,
+    [userId, title, storagePath, byteSize, fileHash],
     `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, status)
-     VALUES (?, ?, 'application/pdf', ?, ?, 'processing')`,
+    VALUES (?, ?, 'application/pdf', ?, ?, 'processing')`,
     [userId, title, storagePath, byteSize],
   );
   return result.insertId;
@@ -496,6 +529,18 @@ export async function createDocumentFromUploadService(
       throw new BadRequestError('Upload was not stored in the expected location.');
     }
 
+    const fileHash = await calculateFileHash(file.path);
+    const duplicateDocument = await findDocumentByHashForUser(
+      ownerId,
+      fileHash,
+    );
+
+    if (duplicateDocument) {
+      throw new BadRequestError(
+        `This PDF has already been uploaded as "${duplicateDocument.title}".`,
+      );
+    }
+
     const count = await countDocumentsForUser(ownerId);
     if (count >= RAG_MAX_PDFS_PER_USER) {
       throw new BadRequestError(
@@ -508,6 +553,7 @@ export async function createDocumentFromUploadService(
       title: toDocumentTitle(file.originalname),
       storagePath,
       byteSize: file.size,
+      fileHash,
     });
 
     try {

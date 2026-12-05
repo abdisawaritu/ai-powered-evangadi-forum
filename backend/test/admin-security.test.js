@@ -1,0 +1,464 @@
+import assert from "node:assert/strict";
+import { after, beforeEach, test } from "node:test";
+import express from "express";
+
+process.env.JWT_SECRET ||= "admin-security-test-secret";
+
+const { db } = await import("../db/config.js");
+const { mainRouter } = await import("../src/api/routes.js");
+const { errorHandler } = await import("../src/middleware/error-handler.js");
+const { resolveAdminReportService, updateAdminUserAccountStateService } =
+  await import("../src/api/admin/service/admin.service.js");
+const { ForbiddenError } = await import("../src/utils/errors/index.js");
+const jwt = (await import("jsonwebtoken")).default;
+const bcrypt = (await import("bcryptjs")).default;
+
+const app = express();
+app.use(express.json());
+app.use("/api", mainRouter);
+app.use(errorHandler);
+const server = app.listen(0, "127.0.0.1");
+await new Promise((resolve) => server.once("listening", resolve));
+
+const originalExecute = db.execute;
+after(async () => {
+  db.execute = originalExecute;
+  await new Promise((resolve) => server.close(resolve));
+  await db.end();
+});
+
+// ---------------------------------------------------------------------------
+// In-memory database
+// ---------------------------------------------------------------------------
+
+const ADMIN = 1;
+const MODERATOR = 2;
+const USER = 3;
+const OTHER_ADMIN = 4;
+const PASSWORD = "correct-password";
+const PASSWORD_HASH = await bcrypt.hash(PASSWORD, 4);
+
+const HOUR = 60 * 60 * 1000;
+const future = () => new Date(Date.now() + HOUR);
+const past = () => new Date(Date.now() - HOUR);
+
+let users;
+let reports;
+let queries;
+let writes;
+
+const account = (id, role) => ({
+  user_id: id,
+  first_name: "Test",
+  last_name: "Person",
+  email: `user${id}@example.com`,
+  password_hash: PASSWORD_HASH,
+  role,
+  account_status: "active",
+  suspended_until: null,
+});
+
+const userReport = (targetId) => ({
+  report_id: 1,
+  status: "pending",
+  target_type: "user",
+  target_id: targetId,
+});
+
+const fakeExecute = async (rawSql, params = []) => {
+  const sql = rawSql.replace(/\s+/g, " ").trim();
+  queries.push(sql);
+
+  if (/^(INSERT|UPDATE|DELETE)/.test(sql)) {
+    writes.push({ sql, params });
+    // Apply account status changes so later requests see them.
+    if (/^UPDATE users SET account_status ?= ?\?/.test(sql)) {
+      const [status, until, , id] = params;
+      Object.assign(users.get(id), {
+        account_status: status,
+        suspended_until: until,
+      });
+    }
+    return [{ insertId: 99, affectedRows: 1 }];
+  }
+  const byId = () => (users.has(params[0]) ? [users.get(params[0])] : []);
+
+  if (
+    sql.startsWith("SELECT user_id FROM users WHERE user_id = ?") ||
+    sql.startsWith("SELECT account_status, suspended_until FROM users") ||
+    sql.startsWith("SELECT role, account_status FROM users") ||
+    sql.startsWith("SELECT user_id, role, account_status FROM users") ||
+    sql.startsWith("SELECT user_id, first_name, last_name, email, role")
+  ) {
+    return [byId()];
+  }
+  if (sql.includes("FROM users WHERE email = ?")) {
+    return [[...users.values()].filter((u) => u.email === params[0])];
+  }
+  if (sql.startsWith("SELECT * FROM reports")) {
+    return [reports.has(params[0]) ? [reports.get(params[0])] : []];
+  }
+  if (sql.includes("FROM reports WHERE reporter_id = ?")) return [[]];
+  if (sql.startsWith("SELECT answer_id FROM answers")) {
+    return [Number(params[0]) === 5 ? [{ answer_id: 5 }] : []];
+  }
+  throw new Error(`Unexpected SQL in test: ${sql}`);
+};
+
+beforeEach(() => {
+  users = new Map([
+    [ADMIN, account(ADMIN, "admin")],
+    [MODERATOR, account(MODERATOR, "moderator")],
+    [USER, account(USER, "user")],
+    [OTHER_ADMIN, account(OTHER_ADMIN, "admin")],
+  ]);
+  reports = new Map([[1, userReport(ADMIN)]]);
+  queries = [];
+  writes = [];
+  db.execute = fakeExecute;
+});
+
+// A token as it would have been issued while the account was still active.
+const tokenFor = (id, options = { expiresIn: "1h" }) =>
+  jwt.sign(
+    { id, role: users.get(id)?.role ?? "user", accountStatus: "active" },
+    process.env.JWT_SECRET,
+    options,
+  );
+
+const request = async (method, path, { token, body } = {}) => {
+  const response = await fetch(
+    `http://127.0.0.1:${server.address().port}/api${path}`,
+    {
+      method,
+      headers: {
+        ...(body ? { "content-type": "application/json" } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    },
+  );
+  return { status: response.status, body: await response.json() };
+};
+
+const review = (actorId, action, extra = {}) =>
+  request("PATCH", "/admin/reports/1/review", {
+    token: tokenFor(actorId),
+    body: { status: "resolved", action, ...extra },
+  });
+
+const setAccountState = (actorId, targetId, body) =>
+  request("PATCH", `/admin/users/${targetId}/account-state`, {
+    token: tokenFor(actorId),
+    body,
+  });
+
+const ADMIN_PROTECTED = {
+  msg: "Only an administrator can change an administrator's account status",
+};
+
+// ---------------------------------------------------------------------------
+// 1. Only an administrator may change an administrator's account status
+// ---------------------------------------------------------------------------
+
+test("moderator cannot ban or suspend an administrator through report review", async () => {
+  for (const [action, extra] of [
+    ["ban", {}],
+    ["suspend", { suspensionDays: 7 }],
+  ]) {
+    const res = await review(MODERATOR, action, extra);
+    assert.equal(res.status, 403, action);
+    assert.deepEqual(res.body, ADMIN_PROTECTED);
+  }
+  // Nothing was written: no status change, report still pending, no audit entry.
+  assert.deepEqual(writes, []);
+  assert.equal(users.get(ADMIN).account_status, "active");
+});
+
+test("the services refuse a moderator without any route middleware", async () => {
+  await assert.rejects(
+    resolveAdminReportService({
+      reportId: 1,
+      status: "resolved",
+      action: "ban",
+      actorId: MODERATOR,
+    }),
+    ForbiddenError,
+  );
+  for (const state of ["active", "suspended", "banned"]) {
+    await assert.rejects(
+      updateAdminUserAccountStateService({
+        userId: ADMIN,
+        state,
+        suspensionDays: 7,
+        actingAdminId: MODERATOR,
+      }),
+      ForbiddenError,
+      state,
+    );
+  }
+  assert.deepEqual(writes, []);
+});
+
+test("an administrator who is no longer active cannot change another administrator", async () => {
+  users.get(OTHER_ADMIN).account_status = "suspended";
+  await assert.rejects(
+    updateAdminUserAccountStateService({
+      userId: ADMIN,
+      state: "banned",
+      actingAdminId: OTHER_ADMIN,
+    }),
+    ForbiddenError,
+  );
+  assert.deepEqual(writes, []);
+});
+
+test("moderator can still dismiss a report about an administrator", async () => {
+  const res = await request("PATCH", "/admin/reports/1/review", {
+    token: tokenFor(MODERATOR),
+    body: { status: "dismissed", action: "none" },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(users.get(ADMIN).account_status, "active");
+  assert.ok(!writes.some((w) => w.sql.startsWith("UPDATE users")));
+});
+
+test("moderator can still ban or suspend a regular user", async () => {
+  for (const [action, expected] of [
+    ["ban", "banned"],
+    ["suspend", "suspended"],
+  ]) {
+    users.get(USER).account_status = "active";
+    reports.set(1, userReport(USER));
+    const res = await review(MODERATOR, action, { suspensionDays: 7 });
+    assert.equal(res.status, 200, action);
+    assert.equal(users.get(USER).account_status, expected);
+  }
+});
+
+test("administrator keeps both ways of moderating accounts", async () => {
+  const viaReport = await review(OTHER_ADMIN, "ban");
+  assert.equal(viaReport.status, 200);
+  assert.equal(users.get(ADMIN).account_status, "banned");
+
+  const reactivate = await setAccountState(OTHER_ADMIN, ADMIN, {
+    state: "active",
+  });
+  assert.equal(reactivate.status, 200);
+  assert.equal(users.get(ADMIN).account_status, "active");
+
+  for (const target of [USER, MODERATOR]) {
+    const suspend = await setAccountState(ADMIN, target, {
+      state: "suspended",
+      suspensionDays: 3,
+    });
+    assert.equal(suspend.status, 200);
+    assert.equal(users.get(target).account_status, "suspended");
+  }
+});
+
+test("administrator still cannot suspend or ban their own account", async () => {
+  const res = await setAccountState(ADMIN, ADMIN, { state: "banned" });
+  assert.equal(res.status, 400);
+  assert.deepEqual(writes, []);
+});
+
+test("changing the status of a user that does not exist returns 404", async () => {
+  reports.set(1, userReport(404));
+  assert.equal((await review(MODERATOR, "ban")).status, 404);
+  assert.equal(
+    (await setAccountState(ADMIN, 404, { state: "banned" })).status,
+    404,
+  );
+  assert.deepEqual(writes, []);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Answer moderation records the acting moderator
+// ---------------------------------------------------------------------------
+
+test("answer moderation succeeds and records the acting moderator", async () => {
+  for (const actor of [MODERATOR, ADMIN]) {
+    for (const action of ["hidden", "deleted", "visible"]) {
+      writes = [];
+      const res = await request("PATCH", "/admin/answers/5/moderation", {
+        token: tokenFor(actor),
+        body: { action, note: "test note" },
+      });
+      assert.equal(res.status, 200, `${actor} ${action}`);
+      assert.deepEqual(res.body.data, { answerId: 5, action });
+
+      const update = writes.find((w) => w.sql.startsWith("UPDATE answers"));
+      assert.deepEqual(update.params, [action, actor, action, action, "5"]);
+
+      const audit = writes.find((w) =>
+        w.sql.startsWith("INSERT INTO moderation_audit_logs"),
+      );
+      assert.deepEqual(audit.params.slice(0, 4), [
+        actor,
+        "answer",
+        "5",
+        `answer_${action}`,
+      ]);
+    }
+  }
+});
+
+test("moderating a missing answer returns 404 and writes nothing", async () => {
+  const res = await request("PATCH", "/admin/answers/6/moderation", {
+    token: tokenFor(MODERATOR),
+    body: { action: "hidden" },
+  });
+  assert.equal(res.status, 404);
+  assert.deepEqual(writes, []);
+});
+
+// ---------------------------------------------------------------------------
+// 3. Existing tokens follow the account's current status
+// ---------------------------------------------------------------------------
+
+const HASH = "a".repeat(16);
+const PROTECTED_ROUTES = [
+  ["GET", "/auth/me"],
+  ["GET", "/auth/current-user"],
+  ["GET", "/questions"],
+  ["POST", "/questions"],
+  ["GET", "/questions/search?query=hello%20world"],
+  ["PATCH", `/questions/${HASH}`],
+  ["DELETE", `/questions/${HASH}`],
+  ["POST", "/answers"],
+  ["PATCH", "/answers/5"],
+  ["DELETE", "/answers/5"],
+  ["GET", "/rag/documents"],
+  ["POST", "/rag/documents"],
+  ["DELETE", "/rag/documents/5"],
+  ["POST", "/report"],
+  ["GET", "/report/mine"],
+  ["GET", "/admin/overview"],
+  ["GET", "/admin/reports"],
+];
+
+test("a banned user's earlier token is rejected on every protected route", async () => {
+  const token = tokenFor(USER);
+  users.get(USER).account_status = "banned";
+
+  for (const [method, path] of PROTECTED_ROUTES) {
+    queries = [];
+    const res = await request(method, path, { token });
+    assert.equal(res.status, 401, `${method} ${path}`);
+    assert.deepEqual(res.body, { msg: "Your account has been banned" });
+    // The account lookup is the only query: the route never runs.
+    assert.equal(queries.length, 1, `${method} ${path}`);
+  }
+  assert.deepEqual(writes, []);
+});
+
+test("a token works while active, stops once the admin bans the user", async () => {
+  const token = tokenFor(USER);
+  assert.equal((await request("GET", "/report/mine", { token })).status, 200);
+
+  const ban = await setAccountState(ADMIN, USER, { state: "banned" });
+  assert.equal(ban.status, 200);
+  assert.equal((await request("GET", "/report/mine", { token })).status, 401);
+
+  await setAccountState(ADMIN, USER, { state: "active" });
+  assert.equal((await request("GET", "/report/mine", { token })).status, 200);
+});
+
+test("a current suspension rejects the token, with or without an end date", async () => {
+  const token = tokenFor(USER);
+  users.get(USER).account_status = "suspended";
+  for (const until of [future(), null]) {
+    users.get(USER).suspended_until = until;
+    const res = await request("GET", "/report/mine", { token });
+    assert.equal(res.status, 401, String(until));
+    assert.deepEqual(res.body, {
+      msg: "Your account is temporarily suspended",
+    });
+  }
+});
+
+test("an expired suspension no longer blocks the token and nothing is written", async () => {
+  Object.assign(users.get(USER), {
+    account_status: "suspended",
+    suspended_until: past(),
+  });
+  const res = await request("GET", "/report/mine", { token: tokenFor(USER) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(writes, []);
+});
+
+test("a token for an account that no longer exists is rejected", async () => {
+  const token = tokenFor(USER);
+  users.delete(USER);
+  const res = await request("GET", "/report/mine", { token });
+  assert.equal(res.status, 401);
+  assert.deepEqual(res.body, { msg: "Authentication invalid" });
+});
+
+test("missing, malformed, expired and forged tokens are rejected without a query", async () => {
+  const forged = jwt.sign({ id: USER }, "some-other-secret");
+  const expired = tokenFor(USER, { expiresIn: -10 });
+  for (const token of [undefined, "not-a-jwt", forged, expired]) {
+    const res = await request("GET", "/report/mine", { token });
+    assert.equal(res.status, 401);
+    assert.deepEqual(res.body, { msg: "Authentication invalid" });
+  }
+  assert.deepEqual(queries, []);
+});
+
+test("if the account cannot be checked the request fails with 500, not 401", async () => {
+  const token = tokenFor(USER);
+  db.execute = async () => {
+    throw new Error("connection lost");
+  };
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const res = await request("GET", "/report/mine", { token });
+    assert.equal(res.status, 500);
+    assert.deepEqual(res.body, { msg: "Something went wrong try again later" });
+  } finally {
+    console.error = realError;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Login and registration behave as before
+// ---------------------------------------------------------------------------
+
+const login = (id) =>
+  request("POST", "/auth/login", {
+    body: { email: `user${id}@example.com`, password: PASSWORD },
+  });
+
+test("an active user logs in and the issued token works", async () => {
+  const res = await login(USER);
+  assert.equal(res.status, 200);
+  const token = res.body.token ?? res.body.data?.token;
+  assert.equal((await request("GET", "/auth/me", { token })).status, 200);
+});
+
+test("banned and suspended users still cannot log in", async () => {
+  users.get(USER).account_status = "banned";
+  assert.equal((await login(USER)).status, 401);
+
+  Object.assign(users.get(USER), {
+    account_status: "suspended",
+    suspended_until: future(),
+  });
+  assert.equal((await login(USER)).status, 401);
+});
+
+test("registration still works without a token", async () => {
+  const res = await request("POST", "/auth/register", {
+    body: {
+      firstName: "New",
+      lastName: "Person",
+      email: "new.person@example.com",
+      password: PASSWORD,
+    },
+  });
+  assert.equal(res.status, 201);
+  assert.ok(writes.some((w) => w.sql.startsWith("INSERT INTO users")));
+});

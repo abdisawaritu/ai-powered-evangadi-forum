@@ -4,6 +4,8 @@ import questionRoutes from "./question/routes/question.routes.js";
 import answerRoutes from "./answer/routes/answer.routes.js";
 import ragRoutes from "./rag/routes/rag.routes.js";
 import translationRoutes from "./translation/routes/translation.routes.js";
+import adminRoutes from "./admin/routes/admin.routes.js";
+import reportRoutes from "./report/report.routes.js";
 
 export const mainRouter = express.Router();
 
@@ -21,3 +23,8 @@ mainRouter.use("/rag", ragRoutes);
 
 // translation routes
 mainRouter.use("/translations", translationRoutes);
+// Admin routes
+mainRouter.use("/admin", adminRoutes);
+
+// Report routes
+mainRouter.use("/report", reportRoutes);

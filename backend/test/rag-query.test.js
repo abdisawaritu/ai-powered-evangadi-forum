@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, test } from "node:test";
 import express from "express";
+import { withActiveAccount } from "../test-support/active-account.js";
 
 // Test-only settings (set before modules read them; dotenv never overrides).
 process.env.JWT_SECRET ||= "rag-query-test-secret";
@@ -109,7 +110,7 @@ const defaultChunks = [
 
 /** Fake documents table + chunk/vector JOIN honouring the WHERE clause. */
 const createFakeDb = ({ documents = defaultDocuments, chunks = defaultChunks, failOn } = {}) => {
-  db.execute = async (rawSql, params) => {
+  db.execute = withActiveAccount(async (rawSql, params) => {
     const sql = rawSql.replace(/\s+/g, " ").trim();
     if (sql.includes("FROM documents WHERE document_id = ? AND user_id = ? LIMIT 1")) {
       if (failOn === "document") throw new Error("simulated document query failure");
@@ -127,7 +128,7 @@ const createFakeDb = ({ documents = defaultDocuments, chunks = defaultChunks, fa
       ];
     }
     throw new Error(`Unexpected SQL in test: ${sql}`);
-  };
+  });
 };
 
 /** Mock embedding: every query maps to TOPIC_REACT unless told otherwise. */
@@ -343,9 +344,9 @@ test("document text cannot break out of its excerpt block (prompt injection)", (
 // ===========================================================================
 
 const failIfCalled = () => {
-  db.execute = async () => {
+  db.execute = withActiveAccount(async () => {
     throw new Error("database must not be called");
-  };
+  });
   geminiEmbeddingTransport.requestEmbeddings = async () => {
     throw new Error("Gemini embeddings must not be called");
   };
