@@ -1,8 +1,5 @@
 import { safeExecute } from "../../../../db/config.js";
-import {
-  BadRequestError,
-  NotFoundError,
-} from "../../../utils/errors/index.js";
+import { BadRequestError, NotFoundError } from "../../../utils/errors/index.js";
 
 const mapAnswer = (row) => ({
   id: row.id,
@@ -19,7 +16,7 @@ const mapAnswer = (row) => ({
 
 const getQuestionOwner = async (questionId) => {
   const rows = await safeExecute(
-    "SELECT question_id, user_id FROM questions WHERE question_id = ? LIMIT 1",
+    "SELECT question_id, user_id FROM questions WHERE question_id = ? AND is_deleted = 0 LIMIT 1",
     [questionId],
   );
   if (rows.length === 0) {
@@ -27,7 +24,6 @@ const getQuestionOwner = async (questionId) => {
   }
   return rows[0];
 };
-
 
 /**
  * Creates a new answer for a specific question.
@@ -40,16 +36,16 @@ const getQuestionOwner = async (questionId) => {
  * @throws {BadRequestError} If the user attempts to answer their own question.
  */
 export const createAnswerService = async ({ questionId, userId, content }) => {
-    const question = await getQuestionOwner(questionId);
-    if (Number(question.user_id) === Number(userId)) {
-        throw new BadRequestError('You cannot answer your own question');
-    }
+  const question = await getQuestionOwner(questionId);
+  if (Number(question.user_id) === Number(userId)) {
+    throw new BadRequestError("You cannot answer your own question");
+  }
 
-    const insertSql =
-        'INSERT INTO answers (question_id, user_id, content) VALUES (?, ?, ?)';
-    const result = await safeExecute(insertSql, [questionId, userId, content]);
+  const insertSql =
+    "INSERT INTO answers (question_id, user_id, content) VALUES (?, ?, ?)";
+  const result = await safeExecute(insertSql, [questionId, userId, content]);
 
-    return getSingleAnswerService(result.insertId);
+  return getSingleAnswerService(result.insertId);
 };
 
 /**
@@ -57,11 +53,11 @@ export const createAnswerService = async ({ questionId, userId, content }) => {
  * @param {string} sortBy - The sort criteria ('newest' or 'oldest').
  * @returns {string} The SQL ORDER BY string.
  */
-const getAnswersSortSql = sortBy => {
-    if (sortBy === 'oldest') {
-        return 'a.created_at ASC';
-    }
-    return 'a.created_at DESC';
+const getAnswersSortSql = (sortBy) => {
+  if (sortBy === "oldest") {
+    return "a.created_at ASC";
+  }
+  return "a.created_at DESC";
 };
 
 // Now, let us prepare a way we can delete an answer securely
@@ -73,12 +69,11 @@ const getAnswersSortSql = sortBy => {
  * @param {number|string} userID - the ID of the user attempting the deletion.
  */
 
-
 export const deleteAnswerService = async (answerId, userID) => {
   // 1. Check if the answer exists
   const rows = await safeExecute(
-    `SELECT answer_id, user_id FROM answers WHERE answer_id = ? LIMIT 1`,
-    [answerId] 
+    `SELECT answer_id, user_id, is_deleted FROM answers WHERE answer_id = ? LIMIT 1`,
+    [answerId],
   );
 
   if (rows.length === 0) {
@@ -92,10 +87,13 @@ export const deleteAnswerService = async (answerId, userID) => {
     throw new BadRequestError("You are not authorized to delete this answer.");
   }
 
-  // 3. Delete the answer
+  // 3. Soft-delete the answer while preserving the question relationship
   await safeExecute(
-    `DELETE FROM answers WHERE answer_id = ?`,
-    [answerId]
+    `UPDATE answers
+     SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP,
+         moderation_status = 'deleted', updated_at = CURRENT_TIMESTAMP
+     WHERE answer_id = ?`,
+    [answerId],
   );
 
   return { message: "Answer deleted successfully." };
@@ -125,7 +123,7 @@ export const getAnswersService = async ({ questionId, sortBy }) => {
       u.last_name AS lastName
     FROM answers a
     JOIN users u ON u.user_id = a.user_id
-    WHERE a.question_id = ?
+    WHERE a.question_id = ? AND a.moderation_status = 'visible' AND a.is_deleted = 0
     ORDER BY ${getAnswersSortSql(sortBy)}
   `;
   const rows = await safeExecute(sql, [questionId]);
@@ -133,15 +131,14 @@ export const getAnswersService = async ({ questionId, sortBy }) => {
   return rows.map(mapAnswer);
 };
 
-
-// the next function looks up the answer using its answerID... 
+// the next function looks up the answer using its answerID...
 
 /**
- * Retrieves a single answer by its unique ID 
+ * Retrieves a single answer by its unique ID
  * @param {number|string} answerId - the ID of the answer to fetch.
  */
 
-export const getSingleAnswerService = async (answerId) =>{
+export const getSingleAnswerService = async (answerId) => {
   const sql = `
     SELECT
       a.answer_id AS id,
@@ -154,7 +151,7 @@ export const getSingleAnswerService = async (answerId) =>{
       u.last_name AS lastName
     FROM answers a
     JOIN users u ON u.user_id = a.user_id
-    WHERE a.answer_id = ?
+    WHERE a.answer_id = ? AND a.moderation_status = 'visible' AND a.is_deleted = 0
     LIMIT 1
   `;
   const rows = await safeExecute(sql, [answerId]);
@@ -164,7 +161,7 @@ export const getSingleAnswerService = async (answerId) =>{
   }
 
   return mapAnswer(rows[0]);
-}
+};
 
 // updating an existing answer
 /**
@@ -177,8 +174,8 @@ export const getSingleAnswerService = async (answerId) =>{
 export const updateAnswerService = async (answerId, userId, updateData) => {
   // 1. Check if the answer exists and get its owner
   const rows = await safeExecute(
-    `SELECT answer_id, user_id FROM answers WHERE answer_id = ? LIMIT 1`,
-    [answerId]
+    `SELECT answer_id, user_id, is_deleted FROM answers WHERE answer_id = ? LIMIT 1`,
+    [answerId],
   );
 
   if (rows.length === 0) {
@@ -192,22 +189,27 @@ export const updateAnswerService = async (answerId, userId, updateData) => {
     throw new BadRequestError("You are not authorized to update this answer.");
   }
 
+  // Reject operations on soft-deleted answers.
+  if (answer.is_deleted) {
+    throw new NotFoundError("Answer not found.");
+  }
+
   // 3. Extract the new content and execute the update
   const { content } = updateData;
   if (!content) {
     throw new BadRequestError("Updated content cannot be empty.");
   }
 
-  await safeExecute(
-    `UPDATE answers SET content = ? WHERE answer_id = ?`,
-    [content, answerId]
-  );
+  await safeExecute(`UPDATE answers SET content = ? WHERE answer_id = ?`, [
+    content,
+    answerId,
+  ]);
 
   // 4. Return the updated answer details
   return {
     answer_id: answerId,
     user_id: userId,
     content,
-    updatedAt: new Date()
+    updatedAt: new Date(),
   };
 };

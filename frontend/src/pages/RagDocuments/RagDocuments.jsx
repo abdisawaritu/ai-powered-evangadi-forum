@@ -10,6 +10,7 @@
  * in the reader.
  */
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import RagLibrary from "../../components/RagLibrary/RagLibrary.jsx";
 import RagReader from "../../components/RagReader/RagReader.jsx";
 import RagSearchPanel from "../../components/RagSearchPanel/RagSearchPanel.jsx";
@@ -33,7 +34,9 @@ function getUploadErrorMessage(error) {
     return "Upload failed. The server took too long to process the PDF. Please try again.";
   }
   const detail = getErrorDetail(error);
-  return detail ? `Upload failed. ${detail}` : "Upload failed. Please try again.";
+  return detail
+    ? `Upload failed. ${detail}`
+    : "Upload failed. Please try again.";
 }
 
 export default function RagDocuments() {
@@ -47,6 +50,7 @@ export default function RagDocuments() {
   // Synchronous guards against double submits before React re-renders.
   const uploadInFlightRef = useRef(false);
   const deleteInFlightRef = useRef(false);
+  const [searchParams] = useSearchParams();
 
   /**
    * Upload, then select the new document (ready or failed) and refresh the
@@ -154,11 +158,30 @@ export default function RagDocuments() {
     };
   }, [reloadKey]);
 
+  // Auto-select the document ID from the query parameter, if present.
+  useEffect(() => {
+    const documentId = searchParams.get("document");
+    if (documentId && requestState?.status === "success") {
+      setSelectedId(documentId);
+    }
+  }, [requestState, searchParams]);
+
   const libraryStatus = requestState === null ? "loading" : requestState.status;
   const documents =
     requestState?.status === "success" ? requestState.documents : [];
   const selectedDocument =
     documents.find((document) => document.document_id === selectedId) ?? null;
+
+  useEffect(() => {
+    const requestedId = Number(searchParams.get("document"));
+    if (
+      Number.isInteger(requestedId) &&
+      requestedId > 0 &&
+      documents.some((document) => document.document_id === requestedId)
+    ) {
+      setSelectedId(requestedId);
+    }
+  }, [searchParams, requestState]);
 
   return (
     <div className={styles.ragDocuments}>
@@ -172,9 +195,9 @@ export default function RagDocuments() {
         </h1>
         <p className={styles.ragDocuments__description}>
           Upload study or reference PDFs to your own workspace. Each file is
-          indexed for semantic search and optional AI answers that cite
-          passages from that document only. File size limits apply on the
-          server; other users never see your uploads.
+          indexed for semantic search and optional AI answers that cite passages
+          from that document only. File size limits apply on the server; other
+          users never see your uploads.
         </p>
       </section>
 

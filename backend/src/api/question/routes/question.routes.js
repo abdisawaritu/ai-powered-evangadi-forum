@@ -1,5 +1,5 @@
-import express from 'express';
-import { authenticateUser } from '../../../middleware/authentication.js';
+import express from "express";
+import { authenticateUser } from "../../../middleware/authentication.js";
 import {
   createQuestionController,
   getQuestionsController,
@@ -8,7 +8,9 @@ import {
   getSimilarQuestionsController,
   generateQuestionDraftCoachController,
   assessAnswerAgainstQuestionController,
-} from '../controller/question.controller.js';
+  updateQuestionController,
+  deleteQuestionController,
+} from "../controller/question.controller.js";
 import {
   createQuestionValidation,
   getQuestionsValidation,
@@ -17,58 +19,81 @@ import {
   getSimilarQuestionsValidation,
   generateQuestionDraftCoachValidation,
   assessAnswerAgainstQuestionValidation,
-} from '../validations/question.validation.js';
+  updateQuestionValidation,
+  deleteQuestionValidation,
+} from "../validations/question.validation.js";
 
 const router = express.Router();
 
 // Specific routes first
 router.get(
-  '/search',
+  "/search",
   authenticateUser,
   searchQuestionsSemanticValidation,
-  searchQuestionsSemanticController
+  searchQuestionsSemanticController,
 );
 
 router.post(
-  '/draft-coach',
+  "/draft-coach",
   authenticateUser,
   generateQuestionDraftCoachValidation,
-  generateQuestionDraftCoachController
+  generateQuestionDraftCoachController,
 );
 
 router.get(
-  '/',
+  "/",
   authenticateUser,
   getQuestionsValidation,
-  getQuestionsController
+  getQuestionsController,
 );
 
 router.post(
-  '/',
+  "/",
   authenticateUser,
   createQuestionValidation,
-  createQuestionController
+  createQuestionController,
 );
 
 router.get(
-  '/:questionHash/similar',
+  "/:questionHash/similar",
   authenticateUser,
   getSimilarQuestionsValidation,
-  getSimilarQuestionsController
+  getSimilarQuestionsController,
 );
 
 router.post(
-  '/:questionHash/answer-fit',
+  "/:questionHash/answer-fit",
   authenticateUser,
   assessAnswerAgainstQuestionValidation,
-  assessAnswerAgainstQuestionController
+  assessAnswerAgainstQuestionController,
 );
 
 router.get(
-  '/:questionHash',
+  "/:questionHash",
   authenticateUser,
   getSingleQuestionValidation,
-  getSingleQuestionController
+  getSingleQuestionController,
+);
+
+router.put(
+  "/:questionHash",
+  authenticateUser,
+  updateQuestionValidation,
+  updateQuestionController,
+);
+
+router.patch(
+  "/:questionHash",
+  authenticateUser,
+  updateQuestionValidation,
+  updateQuestionController,
+);
+
+router.delete(
+  "/:questionHash",
+  authenticateUser,
+  deleteQuestionValidation,
+  deleteQuestionController,
 );
 
 export default router;

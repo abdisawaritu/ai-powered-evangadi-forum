@@ -7,6 +7,7 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import styles from "./Sidebar.module.css";
@@ -35,6 +36,13 @@ export default function Sidebar({
 }) {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const navItems =
+    user?.role === "admin"
+      ? [
+          ...NAV_ITEMS,
+          { icon: ShieldCheck, label: "Administration", path: "/admin" },
+        ]
+      : NAV_ITEMS;
 
   return (
     <>
@@ -87,7 +95,7 @@ export default function Sidebar({
 
         <nav className={styles.sidebar__nav} aria-label="Main navigation">
           <p className={styles.sidebar__navLabel}>Navigate</p>
-          {NAV_ITEMS.map((item) => (
+          {navItems.map((item) => (
             <div
               key={item.path}
               className={styles["sidebar__nav-item-wrapper"]}

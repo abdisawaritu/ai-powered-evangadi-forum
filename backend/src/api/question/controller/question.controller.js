@@ -1,15 +1,17 @@
-import { StatusCodes } from 'http-status-codes';
+import { StatusCodes } from "http-status-codes";
 import {
   createQuestionWithVectorService,
   getQuestionsService,
   getSingleQuestionService,
   searchQuestionsSemanticService,
   getSimilarQuestionsService,
-} from '../service/question.service.js';
+  updateQuestionService,
+  deleteQuestionService,
+} from "../service/question.service.js";
 import {
   generateQuestionDraftCoachService,
   assessAnswerAgainstQuestionService,
-} from '../service/geminiTextCoach.service.js';
+} from "../service/geminiTextCoach.service.js";
 
 export const createQuestionController = async (req, res, next) => {
   try {
@@ -24,7 +26,7 @@ export const createQuestionController = async (req, res, next) => {
 
     res.status(StatusCodes.CREATED).json({
       success: true,
-      message: 'Question posted successfully.',
+      message: "Question posted successfully.",
       data,
     });
   } catch (error) {
@@ -45,7 +47,7 @@ export const getQuestionsController = async (req, res, next) => {
 
     res.status(StatusCodes.OK).json({
       success: true,
-      message: 'Questions fetched successfully.',
+      message: "Questions fetched successfully.",
       data,
       meta,
     });
@@ -61,7 +63,7 @@ export const getSingleQuestionController = async (req, res, next) => {
 
     res.status(StatusCodes.OK).json({
       success: true,
-      message: 'Question fetched successfully',
+      message: "Question fetched successfully",
       question: result.question,
       answers: result.answers,
       answersMeta: result.answersMeta,
@@ -82,7 +84,7 @@ export const searchQuestionsSemanticController = async (req, res, next) => {
 
     res.status(StatusCodes.OK).json({
       success: true,
-      message: 'Semantic search completed successfully',
+      message: "Semantic search completed successfully",
       data: result.data,
       meta: result.meta,
     });
@@ -104,7 +106,7 @@ export const getSimilarQuestionsController = async (req, res, next) => {
 
     res.status(StatusCodes.OK).json({
       success: true,
-      message: 'Similar questions fetched successfully',
+      message: "Similar questions fetched successfully",
       data: result.data,
       meta: result.meta,
     });
@@ -120,7 +122,7 @@ export const generateQuestionDraftCoachController = async (req, res, next) => {
 
     res.status(StatusCodes.OK).json({
       success: true,
-      message: 'Draft suggestions generated',
+      message: "Draft suggestions generated",
       data: result,
     });
   } catch (error) {
@@ -142,8 +144,41 @@ export const assessAnswerAgainstQuestionController = async (req, res, next) => {
 
     res.status(StatusCodes.OK).json({
       success: true,
-      message: 'Answer fit assessed',
+      message: "Answer fit assessed",
       data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateQuestionController = async (req, res, next) => {
+  try {
+    const data = await updateQuestionService({
+      questionHash: req.params.questionHash,
+      userId: req.user.id,
+      title: req.body.title,
+      content: req.body.content,
+    });
+    res.status(StatusCodes.OK).json({
+      success: true,
+      message: "Question updated successfully.",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteQuestionController = async (req, res, next) => {
+  try {
+    const data = await deleteQuestionService({
+      questionHash: req.params.questionHash,
+      userId: req.user.id,
+    });
+    res.status(StatusCodes.OK).json({
+      success: true,
+      message: data.message,
     });
   } catch (error) {
     next(error);

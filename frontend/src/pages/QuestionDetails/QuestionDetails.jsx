@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Send,
   Sparkles,
+  Flag,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { Link, useParams } from "react-router-dom";
@@ -20,6 +21,7 @@ import {
   ANSWER_FIT_TIMEOUT_MS,
   questionService,
 } from "../../services/question/question.service.js";
+import { reportService } from "../../services/report/report.service.js";
 import styles from "./QuestionDetails.module.css";
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
@@ -35,10 +37,7 @@ function getErrorMessage(error, fallback = "Unable to load question details.") {
 }
 
 function getAnswerFitMessage(error) {
-  if (
-    error?.code === "ECONNABORTED" ||
-    error?.code === "ETIMEDOUT"
-  ) {
+  if (error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT") {
     const timeoutSeconds = Math.round(ANSWER_FIT_TIMEOUT_MS / 1000);
     return `AI Answer Fit took longer than ${timeoutSeconds} seconds and timed out. Your answer draft is unchanged. Please retry, or submit it without AI evaluation.`;
   }
@@ -84,10 +83,7 @@ function formatDate(value) {
 export default function QuestionDetails() {
   const { questionHash = "" } = useParams();
   return (
-    <QuestionDetailsContent
-      key={questionHash}
-      questionHash={questionHash}
-    />
+    <QuestionDetailsContent key={questionHash} questionHash={questionHash} />
   );
 }
 
@@ -109,6 +105,12 @@ function QuestionDetailsContent({ questionHash }) {
   const [answerFitState, setAnswerFitState] = useState(null);
   const [isCopying, setIsCopying] = useState(false);
   const [copyError, setCopyError] = useState("");
+  const [reportMessage, setReportMessage] = useState("");
+  const [isEditingQuestion, setIsEditingQuestion] = useState(false);
+  const [editQuestionTitle, setEditQuestionTitle] = useState("");
+  const [editQuestionContent, setEditQuestionContent] = useState("");
+  const [editingAnswerId, setEditingAnswerId] = useState(null);
+  const [editAnswerContent, setEditAnswerContent] = useState("");
   const submitLockRef = useRef(false);
   const answerFitLockRef = useRef(false);
   const answerFitRequestRef = useRef(0);
@@ -124,7 +126,9 @@ function QuestionDetailsContent({ questionHash }) {
       .getQuestionByHash(questionHash)
       .then((response) => {
         if (!response?.question || !Array.isArray(response.answers)) {
-          throw new Error("The server returned an unexpected question response.");
+          throw new Error(
+            "The server returned an unexpected question response.",
+          );
         }
 
         if (isCurrentRequest) {
@@ -181,7 +185,10 @@ function QuestionDetailsContent({ questionHash }) {
           setSimilarState({
             hash: questionHash,
             status: "error",
-            message: getErrorMessage(error, "Unable to load related questions."),
+            message: getErrorMessage(
+              error,
+              "Unable to load related questions.",
+            ),
             questions: [],
           });
         }
@@ -319,10 +326,7 @@ function QuestionDetailsContent({ questionHash }) {
         content,
       });
       const createdAnswer = response?.data;
-      if (
-        createdAnswer?.id == null ||
-        createdAnswer.content !== content
-      ) {
+      if (createdAnswer?.id == null || createdAnswer.content !== content) {
         throw new Error("The server returned an unexpected answer response.");
       }
 
@@ -390,6 +394,116 @@ function QuestionDetailsContent({ questionHash }) {
     }
   }
 
+  async function handleReport(targetType, targetId) {
+    const reason = window.prompt(
+      "Report reason (spam, harassment, inappropriate, incorrect, duplicate, other):",
+      "inappropriate",
+    );
+    if (!reason) return;
+
+    const normalizedReason = reason.trim().toLowerCase();
+    const validReasons = [
+      "spam",
+      "harassment",
+      "inappropriate",
+      "incorrect",
+      "duplicate",
+      "other",
+    ];
+    if (!validReasons.includes(normalizedReason)) {
+      setReportMessage("Please choose a valid report reason.");
+      return;
+    }
+
+    const description = window.prompt("Optional details:", "") || "";
+    try {
+      await reportService.create({
+        targetType,
+        targetId,
+        reason: normalizedReason,
+        description,
+      });
+      setReportMessage("Report submitted for review.");
+    } catch (error) {
+      setReportMessage(getErrorMessage(error, "Unable to submit report."));
+    }
+  }
+
+  async function saveQuestionEdit(question) {
+    try {
+      await questionService.updateQuestion(questionHash, {
+        title: editQuestionTitle.trim(),
+        content: editQuestionContent.trim(),
+      });
+      setRequestState((current) => ({
+        ...current,
+        question: {
+          ...question,
+          title: editQuestionTitle.trim(),
+          content: editQuestionContent.trim(),
+        },
+      }));
+      setIsEditingQuestion(false);
+      setReportMessage("Question updated successfully.");
+    } catch (error) {
+      setReportMessage(getErrorMessage(error, "Unable to update question."));
+    }
+  }
+
+  async function deleteOwnQuestion() {
+    if (
+      !window.confirm(
+        "Delete this question? It will be hidden from the forum, but existing answers will be preserved for discussion history.",
+      )
+    )
+      return;
+    try {
+      await questionService.deleteQuestion(questionHash);
+      setReportMessage("Question deleted successfully.");
+      window.setTimeout(() => {
+        window.location.assign("/my-questions");
+      }, 300);
+    } catch (error) {
+      setReportMessage(getErrorMessage(error, "Unable to delete question."));
+    }
+  }
+
+  async function saveAnswerEdit(answerId) {
+    try {
+      await answerService.updateAnswer(answerId, editAnswerContent);
+      setRequestState((current) => ({
+        ...current,
+        answers: current.answers.map((answer) =>
+          answer.id === answerId
+            ? { ...answer, content: editAnswerContent }
+            : answer,
+        ),
+      }));
+      setEditingAnswerId(null);
+      setEditAnswerContent("");
+      setReportMessage("Answer updated successfully.");
+    } catch (error) {
+      setReportMessage(getErrorMessage(error, "Unable to update answer."));
+    }
+  }
+
+  async function deleteOwnAnswer(answerId) {
+    if (
+      !window.confirm("Delete this answer? It will be hidden from the forum.")
+    )
+      return;
+    try {
+      await answerService.deleteAnswer(answerId);
+      setRequestState((current) => ({
+        ...current,
+        answers: current.answers.filter((answer) => answer.id !== answerId),
+      }));
+      setReportMessage("Answer deleted successfully.");
+    } catch (error) {
+      setReportMessage(getErrorMessage(error, "Unable to delete answer."));
+    }
+  }
+
   if (!isValidHash) {
     return (
       <div className={styles.questionDetails__state}>
@@ -403,8 +517,7 @@ function QuestionDetailsContent({ questionHash }) {
     );
   }
 
-  const currentState =
-    requestState.hash === questionHash ? requestState : null;
+  const currentState = requestState.hash === questionHash ? requestState : null;
   const currentSimilarState =
     similarState.hash === questionHash ? similarState : null;
 
@@ -462,12 +575,71 @@ function QuestionDetailsContent({ questionHash }) {
             </span>
           </header>
 
-          <h1 className={styles.questionDetails__title}>{question.title}</h1>
-          <div className={styles.questionDetails__content}>
-            <ReactMarkdown>{question.content || ""}</ReactMarkdown>
-          </div>
+          {isEditingQuestion ? (
+            <div>
+              <input
+                value={editQuestionTitle}
+                onChange={(event) => setEditQuestionTitle(event.target.value)}
+                aria-label="Question title"
+              />
+              <textarea
+                value={editQuestionContent}
+                onChange={(event) => setEditQuestionContent(event.target.value)}
+                aria-label="Question content"
+              />
+            </div>
+          ) : (
+            <>
+              <h1 className={styles.questionDetails__title}>
+                {question.title}
+              </h1>
+              <div className={styles.questionDetails__content}>
+                <ReactMarkdown>{question.content || ""}</ReactMarkdown>
+              </div>
+            </>
+          )}
 
           <footer className={styles.questionDetails__questionActions}>
+            {isOwnQuestion && isEditingQuestion && (
+              <>
+                <button
+                  type="button"
+                  className={styles.questionDetails__secondaryButton}
+                  onClick={() => saveQuestionEdit(question)}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className={styles.questionDetails__secondaryButton}
+                  onClick={() => setIsEditingQuestion(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+            {isOwnQuestion && !isEditingQuestion && (
+              <>
+                <button
+                  type="button"
+                  className={styles.questionDetails__secondaryButton}
+                  onClick={() => {
+                    setEditQuestionTitle(question.title);
+                    setEditQuestionContent(question.content);
+                    setIsEditingQuestion(true);
+                  }}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className={styles.questionDetails__secondaryButton}
+                  onClick={deleteOwnQuestion}
+                >
+                  Delete
+                </button>
+              </>
+            )}
             <button
               className={styles.questionDetails__secondaryButton}
               onClick={handleCopyLink}
@@ -487,6 +659,14 @@ function QuestionDetailsContent({ questionHash }) {
               <MessageSquare size={15} aria-hidden />
               {answerCount} {answerCount === 1 ? "Answer" : "Answers"}
             </a>
+            <button
+              className={styles.questionDetails__secondaryButton}
+              onClick={() => handleReport("question", question.id)}
+              type="button"
+            >
+              <Flag size={15} aria-hidden />
+              Report
+            </button>
             {copyError && (
               <span className={styles.questionDetails__copyError} role="status">
                 {copyError}
@@ -505,8 +685,7 @@ function QuestionDetailsContent({ questionHash }) {
           >
             Related Questions
           </h2>
-          {!currentSimilarState ||
-          currentSimilarState.status === "loading" ? (
+          {!currentSimilarState || currentSimilarState.status === "loading" ? (
             <p className={styles.questionDetails__relatedState} role="status">
               Finding similar questions...
             </p>
@@ -532,7 +711,9 @@ function QuestionDetailsContent({ questionHash }) {
                     similarQuestion.questionHash,
                   )}`}
                 >
-                  <span className={styles.questionDetails__relatedQuestionTitle}>
+                  <span
+                    className={styles.questionDetails__relatedQuestionTitle}
+                  >
                     {similarQuestion.title}
                   </span>
                   <span className={styles.questionDetails__relatedMeta}>
@@ -590,9 +771,70 @@ function QuestionDetailsContent({ questionHash }) {
                     </span>
                   </span>
                 </header>
-                <div className={styles.questionDetails__content}>
-                  <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
-                </div>
+                {editingAnswerId === answer.id ? (
+                  <textarea
+                    value={editAnswerContent}
+                    onChange={(event) =>
+                      setEditAnswerContent(event.target.value)
+                    }
+                    aria-label="Edit answer"
+                  />
+                ) : (
+                  <div className={styles.questionDetails__content}>
+                    <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
+                  </div>
+                )}
+                <footer className={styles.questionDetails__questionActions}>
+                  <button
+                    className={styles.questionDetails__secondaryButton}
+                    onClick={() => handleReport("answer", answer.id)}
+                    type="button"
+                  >
+                    <Flag size={15} aria-hidden />
+                    Report
+                  </button>
+                  {isAuthoredByUser({ author: answer.author }, user) &&
+                    editingAnswerId === answer.id && (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.questionDetails__secondaryButton}
+                          onClick={() => saveAnswerEdit(answer.id)}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.questionDetails__secondaryButton}
+                          onClick={() => setEditingAnswerId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                  {isAuthoredByUser({ author: answer.author }, user) &&
+                    editingAnswerId !== answer.id && (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.questionDetails__secondaryButton}
+                          onClick={() => {
+                            setEditingAnswerId(answer.id);
+                            setEditAnswerContent(answer.content);
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.questionDetails__secondaryButton}
+                          onClick={() => deleteOwnAnswer(answer.id)}
+                        >
+                          Delete
+                        </button>
+                      </>
+                    )}
+                </footer>
               </article>
             ))}
           </div>
@@ -611,7 +853,10 @@ function QuestionDetailsContent({ questionHash }) {
         </h2>
 
         {isOwnQuestion ? (
-          <p className={styles.questionDetails__ownQuestionNotice} role="status">
+          <p
+            className={styles.questionDetails__ownQuestionNotice}
+            role="status"
+          >
             You cannot answer your own question. You can still review the
             discussion and related questions.
           </p>
@@ -771,6 +1016,12 @@ function QuestionDetailsContent({ questionHash }) {
           </>
         )}
       </section>
+
+      {reportMessage && (
+        <span role="status" className={styles.questionDetails__copyError}>
+          {reportMessage}
+        </span>
+      )}
     </div>
   );
 }
