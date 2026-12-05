@@ -1,8 +1,8 @@
-import { GoogleGenAI, Type } from '@google/genai';
-import { ServiceUnavailableError } from '../../../utils/errors/index.js';
+import { GoogleGenAI, Type } from "@google/genai";
+import { ServiceUnavailableError } from "../../../utils/errors/index.js";
 
 const GEMINI_TEXT_MODEL =
-  process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash-lite';
+  process.env.GEMINI_TEXT_MODEL || "gemini-3.5-flash-lite";
 const GEMINI_TEXT_REQUEST_TIMEOUT_MS = 55_000;
 
 const DRAFT_COACH_RESPONSE_SCHEMA = {
@@ -15,7 +15,7 @@ const DRAFT_COACH_RESPONSE_SCHEMA = {
       items: { type: Type.STRING },
     },
   },
-  required: ['tips'],
+  required: ["tips"],
 };
 
 const ANSWER_FIT_RESPONSE_SCHEMA = {
@@ -23,28 +23,28 @@ const ANSWER_FIT_RESPONSE_SCHEMA = {
   properties: {
     level: {
       type: Type.STRING,
-      enum: ['strong', 'partial', 'weak'],
+      enum: ["strong", "partial", "weak"],
     },
     note: {
       type: Type.STRING,
     },
   },
-  required: ['level', 'note'],
+  required: ["level", "note"],
 };
 
 const parseJsonObject = (raw) => {
-  if (typeof raw !== 'string' || !raw.trim()) {
+  if (typeof raw !== "string" || !raw.trim()) {
     return null;
   }
 
   let text = raw.trim();
-  if (text.startsWith('```')) {
-    text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '');
+  if (text.startsWith("```")) {
+    text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/i, "");
   }
 
   try {
     const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? parsed
       : null;
   } catch {
@@ -64,9 +64,9 @@ const getProviderStatus = (error) =>
 
 async function generateGeminiJson(prompt, responseSchema) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'your_gemini_api_key_here') {
+  if (!apiKey || apiKey === "your_gemini_api_key_here") {
     throw new ServiceUnavailableError(
-      'Gemini text generation is not configured.',
+      "Gemini text generation is not configured.",
     );
   }
 
@@ -75,7 +75,7 @@ async function generateGeminiJson(prompt, responseSchema) {
     ai = new GoogleGenAI({ apiKey });
   } catch {
     throw new ServiceUnavailableError(
-      'Gemini text generation could not be initialized.',
+      "Gemini text generation could not be initialized.",
     );
   }
 
@@ -86,7 +86,7 @@ async function generateGeminiJson(prompt, responseSchema) {
       contents: prompt,
       config: {
         maxOutputTokens: 300,
-        responseMimeType: 'application/json',
+        responseMimeType: "application/json",
         responseSchema,
         httpOptions: {
           timeout: GEMINI_TEXT_REQUEST_TIMEOUT_MS,
@@ -99,7 +99,7 @@ async function generateGeminiJson(prompt, responseSchema) {
   } catch (error) {
     const status = getProviderStatus(error);
     const code = getProviderErrorCode(error);
-    console.error('Gemini text generation request failed:', {
+    console.error("Gemini text generation request failed:", {
       model: GEMINI_TEXT_MODEL,
       status,
       code,
@@ -108,16 +108,16 @@ async function generateGeminiJson(prompt, responseSchema) {
 
     if (
       status === 429 ||
-      code === 'RESOURCE_EXHAUSTED' ||
-      code === 'RATE_LIMIT_EXCEEDED'
+      code === "RESOURCE_EXHAUSTED" ||
+      code === "RATE_LIMIT_EXCEEDED"
     ) {
       throw new ServiceUnavailableError(
-        'Gemini is rate limited or over quota. Please try again later.',
+        "Gemini is rate limited or over quota. Please try again later.",
       );
     }
 
     throw new ServiceUnavailableError(
-      'Gemini text generation is temporarily unavailable. Please try again later.',
+      "Gemini text generation is temporarily unavailable. Please try again later.",
     );
   }
 }
@@ -150,24 +150,24 @@ Do not grade homework or claim that the question is correct.`;
       throw error;
     }
     throw new ServiceUnavailableError(
-      'Gemini text generation is temporarily unavailable. Please try again later.',
+      "Gemini text generation is temporarily unavailable. Please try again later.",
     );
   }
 
-  const parsed = typeof result === 'string' ? parseJsonObject(result) : result;
+  const parsed = typeof result === "string" ? parseJsonObject(result) : result;
   if (
     !Array.isArray(parsed?.tips) ||
     parsed.tips.length < 3 ||
     parsed.tips.length > 5 ||
     !parsed.tips.every(
       (tip) =>
-        typeof tip === 'string' &&
+        typeof tip === "string" &&
         tip.trim().length > 0 &&
         tip.trim().length < 120,
     )
   ) {
     throw new ServiceUnavailableError(
-      'Gemini returned invalid draft suggestions. Please try again later.',
+      "Gemini returned invalid draft suggestions. Please try again later.",
     );
   }
 
@@ -203,19 +203,19 @@ Return JSON with "level" set to "strong", "partial", or "weak", and a short plai
       throw error;
     }
     throw new ServiceUnavailableError(
-      'Gemini text generation is temporarily unavailable. Please try again later.',
+      "Gemini text generation is temporarily unavailable. Please try again later.",
     );
   }
 
-  const parsed = typeof result === 'string' ? parseJsonObject(result) : result;
+  const parsed = typeof result === "string" ? parseJsonObject(result) : result;
   if (
-    !['strong', 'partial', 'weak'].includes(parsed?.level) ||
-    typeof parsed.note !== 'string' ||
+    !["strong", "partial", "weak"].includes(parsed?.level) ||
+    typeof parsed.note !== "string" ||
     !parsed.note.trim() ||
     parsed.note.trim().length >= 200
   ) {
     throw new ServiceUnavailableError(
-      'Gemini returned an invalid answer-fit evaluation. Please try again later.',
+      "Gemini returned an invalid answer-fit evaluation. Please try again later.",
     );
   }
 

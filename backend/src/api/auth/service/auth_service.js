@@ -1,19 +1,19 @@
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { safeExecute } from '../../../../db/config.js';
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { safeExecute } from "../../../../db/config.js";
 import {
   BadRequestError,
   UnauthenticatedError,
-} from '../../../utils/errors/index.js';
+} from "../../../utils/errors/index.js";
 
 const JWT_SECRET = process.env.JWT_SECRET;
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1d';
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "1d";
 
 if (!JWT_SECRET) {
-  throw new Error('JWT_SECRET environment variable is required');
+  throw new Error("JWT_SECRET environment variable is required");
 }
 
-const normalizeEmail = email => email.trim().toLowerCase();
+const normalizeEmail = (email) => email.trim().toLowerCase();
 
 /**
  * Checks if a user exists by email.
@@ -21,9 +21,9 @@ const normalizeEmail = email => email.trim().toLowerCase();
  * @param {string} email - The email to check.
  * @returns {Promise<boolean>} True if the user exists, false otherwise.
  */
-export const checkUserExists = async email => {
+export const checkUserExists = async (email) => {
   const normalizedEmail = normalizeEmail(email);
-  const sql = 'SELECT user_id FROM users WHERE email = ? LIMIT 1';
+  const sql = "SELECT user_id FROM users WHERE email = ? LIMIT 1";
   const rows = await safeExecute(sql, [normalizedEmail]);
   return rows.length > 0;
 };
@@ -47,14 +47,14 @@ export const registerService = async ({
   const normalizedEmail = normalizeEmail(email);
   const userExists = await checkUserExists(normalizedEmail); //check whether the user exists
   if (userExists) {
-    throw new BadRequestError('User already exists with this email.');
+    throw new BadRequestError("User already exists with this email.");
   }
 
   // every time we call bcrypt.genSalt, it generates a new random salt string.
   const salt = await bcrypt.genSalt(10); // generates a unique random salt each call
   const hashedPassword = await bcrypt.hash(password, salt);
   const sql =
-    'INSERT INTO users (first_name, last_name, email, password_hash) VALUES (?, ?, ?, ?)';
+    "INSERT INTO users (first_name, last_name, email, password_hash) VALUES (?, ?, ?, ?)";
   let result;
   try {
     result = await safeExecute(sql, [
@@ -64,8 +64,8 @@ export const registerService = async ({
       hashedPassword,
     ]);
   } catch (error) {
-    if (error?.code === 'ER_DUP_ENTRY') {
-      throw new BadRequestError('User already exists with this email.');
+    if (error?.code === "ER_DUP_ENTRY") {
+      throw new BadRequestError("User already exists with this email.");
     }
     throw error;
   }
@@ -75,6 +75,8 @@ export const registerService = async ({
     firstName,
     lastName,
     email: normalizedEmail,
+    role: "user",
+    accountStatus: "active",
   };
 };
 
@@ -89,25 +91,52 @@ export const registerService = async ({
  */
 export const loginService = async ({ email, password }) => {
   const normalizedEmail = normalizeEmail(email);
-  const sql =
-    'SELECT user_id, first_name, last_name, email, password_hash FROM users WHERE email = ? LIMIT 1';
+  const sql = `
+    SELECT user_id, first_name, last_name, email, password_hash,
+           role, account_status, suspended_until
+    FROM users
+    WHERE email = ? LIMIT 1
+  `;
   const rows = await safeExecute(sql, [normalizedEmail]);
 
   if (rows.length === 0) {
-    throw new UnauthenticatedError('Invalid email or password');
+    throw new UnauthenticatedError("Invalid email or password");
   }
 
   const user = rows[0];
   const isMatch = await bcrypt.compare(password, user.password_hash);
 
   if (!isMatch) {
-    throw new UnauthenticatedError('Invalid email or password');
+    throw new UnauthenticatedError("Invalid email or password");
+  }
+
+  if (user.account_status === "banned") {
+    throw new UnauthenticatedError("Your account has been banned");
+  }
+
+  if (user.account_status === "suspended") {
+    const suspendedUntil = user.suspended_until
+      ? new Date(user.suspended_until)
+      : null;
+    if (!suspendedUntil || suspendedUntil > new Date()) {
+      throw new UnauthenticatedError("Your account is temporarily suspended");
+    }
+
+    await safeExecute(
+      `UPDATE users
+       SET account_status = 'active', suspended_until = NULL, suspension_reason = NULL
+       WHERE user_id = ?`,
+      [user.user_id],
+    );
   }
 
   const payload = {
     id: user.user_id,
     firstName: user.first_name,
     lastName: user.last_name,
+    email: user.email,
+    role: user.role || "user",
+    accountStatus: user.account_status || "active",
   };
 
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
@@ -118,7 +147,38 @@ export const loginService = async ({ email, password }) => {
       firstName: user.first_name,
       lastName: user.last_name,
       email: user.email,
+      role: user.role || "user",
+      accountStatus: "active",
     },
     token,
+  };
+};
+
+/**
+ * Retrieves the current user by their ID.
+ *
+ * @param {number} userId - The ID of the user to retrieve.
+ * @returns {Promise<Object>} The user object.
+ * @throws {UnauthenticatedError} If the user is not found.
+ */
+export const getCurrentUserService = async (userId) => {
+  const rows = await safeExecute(
+    `SELECT user_id, first_name, last_name, email, role, account_status
+     FROM users WHERE user_id = ? LIMIT 1`,
+    [userId],
+  );
+
+  if (!rows.length) {
+    throw new UnauthenticatedError("Authentication invalid");
+  }
+
+  const user = rows[0];
+  return {
+    id: user.user_id,
+    firstName: user.first_name,
+    lastName: user.last_name,
+    email: user.email,
+    role: user.role || "user",
+    accountStatus: user.account_status || "active",
   };
 };

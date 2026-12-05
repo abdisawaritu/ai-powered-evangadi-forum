@@ -3,6 +3,8 @@ import authRoutes from "./auth/routes/auth.routes.js";
 import questionRoutes from "./question/routes/question.routes.js";
 import answerRoutes from "./answer/routes/answer.routes.js";
 import ragRoutes from "./rag/routes/rag.routes.js";
+import adminRoutes from "./admin/routes/admin.routes.js";
+import reportRoutes from "./report/report.routes.js";
 
 export const mainRouter = express.Router();
 
@@ -17,3 +19,9 @@ mainRouter.use("/answers", answerRoutes);
 
 // RAG routes
 mainRouter.use("/rag", ragRoutes);
+
+// Admin routes
+mainRouter.use("/admin", adminRoutes);
+
+// Report routes
+mainRouter.use("/report", reportRoutes);

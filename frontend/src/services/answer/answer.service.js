@@ -29,5 +29,25 @@ async function createAnswer({ questionId, content }) {
   }
 }
 
-export const answerService = { createAnswer };
-export { createAnswer };
+async function updateAnswer(answerId, content) {
+  try {
+    const response = await apiClient.patch(`/api/answers/${answerId}`, {
+      content,
+    });
+    return response.data;
+  } catch (error) {
+    throw handleAnswerError(error);
+  }
+}
+
+async function deleteAnswer(answerId) {
+  try {
+    const response = await apiClient.delete(`/api/answers/${answerId}`);
+    return response.data;
+  } catch (error) {
+    throw handleAnswerError(error);
+  }
+}
+
+export const answerService = { createAnswer, updateAnswer, deleteAnswer };
+export { createAnswer, updateAnswer, deleteAnswer };
