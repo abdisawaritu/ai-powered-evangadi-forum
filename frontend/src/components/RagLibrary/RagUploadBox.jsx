@@ -73,6 +73,32 @@ function validatePdf(file) {
   };
 }
 
+// Wording shown for each file's current state.
+function getStatusLabel(item) {
+  if (item.errorCode === CODE.DUPLICATE_DOCUMENT) {
+    return "Duplicate - already in your library";
+  }
+
+  return {
+    [STATUS.QUEUED]: "Waiting to upload",
+    [STATUS.INVALID]: "Invalid file",
+    [STATUS.UPLOADING]: "Uploading",
+    [STATUS.READY]: "Uploaded",
+    [STATUS.REJECTED]: "Not uploaded",
+    [STATUS.FAILED]: "Failed",
+    [STATUS.PROCESSING]: "Processing",
+    [STATUS.PENDING]: "Pending",
+    [STATUS.UNKNOWN]: "Unconfirmed",
+  }[item.status];
+}
+
+// A file with one of these outcomes may be selected again.
+const FINISHED_STATUSES = new Set([
+  STATUS.READY,
+  STATUS.REJECTED,
+  STATUS.FAILED,
+]);
+
 // Detect repeated selections using file metadata.
 // This is not a cryptographic content hash.
 function getFileSignature(file) {
@@ -213,9 +239,13 @@ export default function RagUploadBox({
     (item) => item.status === STATUS.READY,
   ).length;
 
-  const rejectedCount = uploadQueue.filter(
-    (item) => item.status === STATUS.REJECTED,
+  const duplicateCount = uploadQueue.filter(
+    (item) => item.errorCode === CODE.DUPLICATE_DOCUMENT,
   ).length;
+
+  const rejectedCount =
+    uploadQueue.filter((item) => item.status === STATUS.REJECTED)
+      .length - duplicateCount;
 
   const failedCount = uploadQueue.filter(
     (item) => item.status === STATUS.FAILED,
@@ -279,9 +309,22 @@ export default function RagUploadBox({
     });
 
     // Append unique files without mutating previous state.
+    // Choosing a finished file again replaces its old entry.
     setUploadQueue((previous) => {
+      const chosenSignatures = new Set(
+        newItems.map((item) => item.signature),
+      );
+
+      const kept = previous.filter(
+        (item) =>
+          !(
+            FINISHED_STATUSES.has(item.status) &&
+            chosenSignatures.has(item.signature)
+          ),
+      );
+
       const existingSignatures = new Set(
-        previous.map((item) => item.signature),
+        kept.map((item) => item.signature),
       );
 
       const uniqueItems = newItems.filter((item) => {
@@ -293,7 +336,7 @@ export default function RagUploadBox({
         return true;
       });
 
-      return [...previous, ...uniqueItems];
+      return [...kept, ...uniqueItems];
     });
   };
 
@@ -419,6 +462,12 @@ export default function RagUploadBox({
     }
   };
 
+  const handleRetry = (item) => {
+    if (item.status === STATUS.FAILED && item.retryable) {
+      void runUploads([item]);
+    }
+  };
+
   const handleUploadAll = () => {
     const queuedItems = uploadQueue.filter(
       (item) => item.status === STATUS.QUEUED,
@@ -508,7 +557,8 @@ export default function RagUploadBox({
             {uploadQueue.length} selected
             {" | "}{queuedCount} queued
             {" | "}{invalidCount} invalid
-            {" | "}{readyCount} ready
+            {" | "}{readyCount} uploaded
+            {" | "}{duplicateCount} duplicate
             {" | "}{rejectedCount} rejected
             {" | "}{failedCount} failed
             {" | "}{processingCount} processing/pending
@@ -561,7 +611,7 @@ export default function RagUploadBox({
                 className={styles.ragLibrary__uploadHint}
                 role="status"
               >
-                Status: {item.status}
+                Status: {getStatusLabel(item)}
               </p>
 
               {(item.status === STATUS.QUEUED ||
@@ -611,6 +661,17 @@ export default function RagUploadBox({
                 </p>
               )}
 
+              {item.status === STATUS.READY && (
+                <p
+                  className={
+                    styles.ragLibrary__uploadSuccess
+                  }
+                  role="status"
+                >
+                  Uploaded successfully.
+                </p>
+              )}
+
               {item.error && (
                 <p
                   className={
@@ -620,6 +681,25 @@ export default function RagUploadBox({
                 >
                   {item.error}
                 </p>
+              )}
+
+              {item.status === STATUS.FAILED && item.retryable && (
+                <>
+                  <p className={styles.ragLibrary__uploadHint}>
+                    You can try again. The failed entry stays in your
+                    library until you delete it.
+                  </p>
+                  <button
+                    type="button"
+                    className={styles.ragLibrary__uploadButton}
+                    onClick={() => handleRetry(item)}
+                    disabled={busy}
+                    aria-label={`Retry uploading ${item.file.name}`}
+                  >
+                    <Upload size={16} aria-hidden />
+                    Retry
+                  </button>
+                </>
               )}
             </div>
           ))}

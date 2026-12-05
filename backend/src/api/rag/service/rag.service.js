@@ -344,16 +344,26 @@ const insertProcessingDocument = async ({ userId, title, storagePath, byteSize, 
     `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, file_hash, status)
      VALUES (?, ?, 'application/pdf', ?, ?, ?, 'processing')`,
     [userId, title, storagePath, byteSize, fileHash],
-    `INSERT INTO documents (user_id, title, mime_type, storage_path, byte_size, status)
-    VALUES (?, ?, 'application/pdf', ?, ?, 'processing')`,
-    [userId, title, storagePath, byteSize],
   );
   return result.insertId;
 };
 
+const duplicatePdfError = (existingDocument) =>
+  new BadRequestError(
+    existingDocument
+      ? `This PDF has already been uploaded as "${existingDocument.title}".`
+      : 'This PDF has already been uploaded.',
+  );
+
+/** True when the insert lost a race against another upload of the same PDF. */
+const isDuplicateFileHashError = (error) =>
+  error?.code === 'ER_DUP_ENTRY' &&
+  String(error.sqlMessage ?? error.message).includes('uniq_documents_user_file_hash');
+
+// A failed document releases its fingerprint so the same PDF can be retried.
 const markDocumentFailed = (documentId, message) =>
   safeExecute(
-    "UPDATE documents SET status = 'failed', error_message = ? WHERE document_id = ?",
+    "UPDATE documents SET status = 'failed', error_message = ?, file_hash = NULL WHERE document_id = ?",
     [message, documentId],
   );
 
@@ -536,9 +546,7 @@ export async function createDocumentFromUploadService(
     );
 
     if (duplicateDocument) {
-      throw new BadRequestError(
-        `This PDF has already been uploaded as "${duplicateDocument.title}".`,
-      );
+      throw duplicatePdfError(duplicateDocument);
     }
 
     const count = await countDocumentsForUser(ownerId);
@@ -548,13 +556,19 @@ export async function createDocumentFromUploadService(
       );
     }
 
-    documentId = await insertProcessingDocument({
-      userId: ownerId,
-      title: toDocumentTitle(file.originalname),
-      storagePath,
-      byteSize: file.size,
-      fileHash,
-    });
+    try {
+      documentId = await insertProcessingDocument({
+        userId: ownerId,
+        title: toDocumentTitle(file.originalname),
+        storagePath,
+        byteSize: file.size,
+        fileHash,
+      });
+    } catch (error) {
+      // The unique key is the final guard when two uploads pass the check above.
+      if (!isDuplicateFileHashError(error)) throw error;
+      throw duplicatePdfError(await findDocumentByHashForUser(ownerId, fileHash));
+    }
 
     try {
       await processDocument({ documentId, filePath: file.path, extractPages, embedChunks });

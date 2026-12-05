@@ -167,6 +167,11 @@ const createFakeDb = ({ failOn, existingDocuments = [] } = {}) => {
     if (sql.startsWith("INSERT INTO documents")) {
       fail("insertDocument");
       const [user_id, title, storage_path, byte_size, file_hash] = params;
+      if (state.documents.some((d) => d.user_id === user_id && d.file_hash === file_hash)) {
+        throw Object.assign(new Error("Duplicate entry for key 'uniq_documents_user_file_hash'"), {
+          code: "ER_DUP_ENTRY",
+        });
+      }
       const row = {
         document_id: state.nextDocumentId++,
         user_id,
@@ -185,7 +190,12 @@ const createFakeDb = ({ failOn, existingDocuments = [] } = {}) => {
     }
     if (sql.includes("SET status = 'failed'")) {
       fail("markFailed");
-      Object.assign(findDocument(params[1]), { status: "failed", error_message: params[0] });
+      assert.match(sql, /file_hash = NULL/);
+      Object.assign(findDocument(params[1]), {
+        status: "failed",
+        error_message: params[0],
+        file_hash: null,
+      });
       return [{ affectedRows: 1 }];
     }
     if (sql.startsWith("DELETE FROM documents WHERE document_id = ?")) {
@@ -401,6 +411,61 @@ test("duplicate PDF upload by the same user is rejected and removed", async () =
   assert.equal(geminiCalls.length, 1);
   assert.deepEqual(storedFiles(), [dbState.documents[0].storage_path]);
 });
+test("the same PDF can be uploaded by another user", async () => {
+  const dbState = createFakeDb();
+  fakeGemini();
+
+  const first = await upload(uploadForm());
+  const other = await upload(uploadForm(), createToken(OTHER_USER_ID));
+
+  assert.equal(first.status, 201);
+  assert.equal(other.status, 201);
+  assert.equal(dbState.documents.length, 2);
+  assert.equal(dbState.documents[0].file_hash, dbState.documents[1].file_hash);
+});
+
+test("losing the insert race returns the same duplicate message, not a server error", async () => {
+  const dbState = createFakeDb();
+  const geminiCalls = fakeGemini();
+  await upload(uploadForm({ name: "Winner.pdf" }));
+
+  // The pre-check misses the other upload; only the unique key can stop this one.
+  const execute = db.execute;
+  let lookups = 0;
+  db.execute = async (sql, params) => {
+    if (sql.includes("file_hash = ?") && lookups++ === 0) return [[]];
+    return execute(sql, params);
+  };
+
+  const res = await upload(uploadForm({ name: "Loser.pdf" }));
+
+  assert.equal(res.status, 400);
+  assert.equal(res.body.msg, 'This PDF has already been uploaded as "Winner.pdf".');
+  assert.equal(dbState.documents.length, 1);
+  assert.equal(geminiCalls.length, 1);
+  assert.deepEqual(storedFiles(), [dbState.documents[0].storage_path]);
+});
+
+test("a failed upload releases its fingerprint so the same PDF can be retried", async () => {
+  const dbState = createFakeDb();
+  fakeGemini("rate-limit");
+  quietErrors();
+  const failed = await upload(uploadForm());
+  assert.equal(failed.body.data.status, "failed");
+  assert.equal(dbState.documents[0].file_hash, null);
+
+  fakeGemini();
+  const retry = await upload(uploadForm());
+
+  assert.equal(retry.status, 201);
+  assert.equal(retry.body.data.status, "ready");
+  assert.match(dbState.documents[1].file_hash, /^[a-f0-9]{64}$/);
+
+  // The successful retry now blocks further copies.
+  const again = await upload(uploadForm());
+  assert.equal(again.status, 400);
+});
+
 test("ownership comes from the token: a user cannot upload as someone else", async () => {
   const dbState = createFakeDb();
   fakeGemini();

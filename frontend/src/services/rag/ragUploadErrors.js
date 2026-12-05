@@ -26,6 +26,7 @@ export const UPLOAD_ERROR_CODE = Object.freeze({
   MISSING_FILE: "MISSING_FILE",
   INVALID_UPLOAD_REQUEST: "INVALID_UPLOAD_REQUEST",
   DOCUMENT_LIMIT_REACHED: "DOCUMENT_LIMIT_REACHED",
+  DUPLICATE_DOCUMENT: "DUPLICATE_DOCUMENT",
   AUTHENTICATION_REQUIRED: "AUTHENTICATION_REQUIRED",
 
   // Document processing errors
@@ -117,9 +118,10 @@ function normalizeDocumentId(value) {
 /**
  * Classify a confirmed failed document.
  *
- * A failed document already has a database record.
- * Retrying is not permitted until that record has
- * been safely reconciled.
+ * A failed document keeps its database record but not
+ * its fingerprint, so the same PDF may be uploaded
+ * again. Retry is offered only for failures that are
+ * not caused by the file itself.
  */
 function classifyProcessingFailure(document) {
   const documentId = normalizeDocumentId(
@@ -186,7 +188,11 @@ function classifyProcessingFailure(document) {
     status: STATUS.FAILED,
     errorCode,
     error,
-    retryable: false,
+    retryable: [
+      CODE.EMBEDDING_FAILED,
+      CODE.STORAGE_FAILED,
+      CODE.PROCESSING_FAILED,
+    ].includes(errorCode),
     pauseBatch,
   });
 }
@@ -294,6 +300,23 @@ export function classifyUploadError(error) {
   // ----------------------------------------------
 
   if (httpStatus === 400) {
+
+    // The same PDF is already in this user's library.
+    // Only this file is affected; the batch continues.
+    if (
+      /^this pdf has already been uploaded(?: as ".*")?\.$/s.test(message)
+    ) {
+      const title = /as "(.*)"\.\s*$/s.exec(responseMessage)?.[1];
+
+      return createUploadResult({
+        status: STATUS.REJECTED,
+        errorCode: CODE.DUPLICATE_DOCUMENT,
+        error: title
+          ? `This PDF has already been uploaded. It is in your library as "${title}".`
+          : "This PDF has already been uploaded.",
+        pauseBatch: false,
+      });
+    }
 
     // Incorrect file type or PDF signature.
     if (

@@ -47,3 +47,22 @@ backend/db/migrations/004_soft_delete_content.sql
 ```
 
 This adds `is_deleted` and `deleted_at` to questions and answers. User deletions only set these fields and preserve relationships.
+
+## Duplicate PDF detection
+
+Existing databases must also apply the following, or every PDF upload fails with `Unknown column 'file_hash'`:
+
+```text
+backend/db/migrations/005_document_file_hash.sql
+```
+
+It adds `documents.file_hash` and a unique key on `(user_id, file_hash)`. It changes no existing rows and is safe to run again.
+
+Then fingerprint the documents that were uploaded earlier, from the `backend` folder. The first command only reports; the second writes:
+
+```bash
+node db/backfill-file-hashes.js
+node db/backfill-file-hashes.js --apply
+```
+
+Documents whose PDF is missing, or that are not `ready`, are listed and keep an empty fingerprint, so duplicates of them are not detected.

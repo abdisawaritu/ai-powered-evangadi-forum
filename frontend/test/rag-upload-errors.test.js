@@ -46,8 +46,8 @@ function assertOutcome(result, expected) {
   assert.equal(result.pauseBatch, expected.pauseBatch);
   assert.equal(result.documentId, expected.documentId);
 
-  // Retry remains disabled until reconciliation.
-  assert.equal(result.retryable, false);
+  // Retry is offered only where a test expects it.
+  assert.equal(result.retryable, expected.retryable ?? false);
 
   // Only ready documents count as successful.
   assert.equal(
@@ -177,6 +177,11 @@ for (const scenario of processingCases) {
       errorCode: scenario.errorCode,
       pauseBatch: scenario.pauseBatch,
       documentId: 15,
+      retryable: [
+        CODE.EMBEDDING_FAILED,
+        CODE.STORAGE_FAILED,
+        CODE.PROCESSING_FAILED,
+      ].includes(scenario.errorCode),
     });
 
     assert.equal(
@@ -502,7 +507,8 @@ test("35 - All results follow the standardized contract", () => {
     assert.equal(typeof result.retryable, "boolean");
     assert.equal(typeof result.pauseBatch, "boolean");
 
-    assert.equal(result.retryable, false);
+    // Of these, only the failed document may be retried.
+    assert.equal(result.retryable, result.status === STATUS.FAILED);
 
     assert.equal(
       result.success,
@@ -510,3 +516,39 @@ test("35 - All results follow the standardized contract", () => {
     );
   }
 });
+
+
+// ==================================================
+// DUPLICATE PDF RESPONSES
+// ==================================================
+
+const duplicateCases = [
+  {
+    name: "36 - Duplicate PDF keeps the batch going and names the document",
+    message: 'This PDF has already been uploaded as "My "best" notes.pdf".',
+    error:
+      'This PDF has already been uploaded. It is in your library as "My "best" notes.pdf".',
+  },
+  {
+    name: "37 - Duplicate PDF without a title",
+    message: "This PDF has already been uploaded.",
+    error: "This PDF has already been uploaded.",
+  },
+];
+
+for (const scenario of duplicateCases) {
+  test(scenario.name, () => {
+    const result = classifyUploadError(
+      createHttpError(400, scenario.message)
+    );
+
+    assertOutcome(result, {
+      status: STATUS.REJECTED,
+      errorCode: CODE.DUPLICATE_DOCUMENT,
+      pauseBatch: false,
+      documentId: null,
+    });
+    assert.equal(result.error, scenario.error);
+    assert.doesNotMatch(result.error, /not confirmed/i);
+  });
+}

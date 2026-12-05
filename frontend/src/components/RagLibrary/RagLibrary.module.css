@@ -480,3 +480,13 @@
 .ragLibrary__selectButton {
   padding-left: var(--spacing-sm);
 }
+
+.ragLibrary__uploadSuccess {
+  padding: 0.5rem 0.75rem;
+  color: var(--text-primary);
+  background-color: var(--success-light);
+  border: 1px solid var(--success);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
