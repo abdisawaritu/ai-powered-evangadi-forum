@@ -153,13 +153,32 @@ const createFakeDb = ({ failOn, existingDocuments = [] } = {}) => {
     if (sql.startsWith("SELECT COUNT(*) AS total FROM documents WHERE user_id = ?")) {
       return [[{ total: state.documents.filter((d) => d.user_id === params[0]).length }]];
     }
+
+    if (sql.includes("WHERE user_id = ? AND file_hash = ?")) {
+      return [
+        state.documents.filter(
+          (document) =>
+            document.user_id === params[0] && document.file_hash === params[1],
+        ),
+      ];
+    }
+
+
     if (sql.startsWith("INSERT INTO documents")) {
       fail("insertDocument");
-      const [user_id, title, storage_path, byte_size] = params;
+      const [user_id, title, storage_path, byte_size, file_hash] = params;
       const row = {
-        document_id: state.nextDocumentId++, user_id, title,
-        mime_type: "application/pdf", storage_path, byte_size,
-        status: "processing", error_message: null, created_at: now, updated_at: now,
+        document_id: state.nextDocumentId++,
+        user_id,
+        title,
+        mime_type: "application/pdf",
+        storage_path,
+        byte_size,
+        file_hash,
+        status: "processing",
+        error_message: null,
+        created_at: now,
+        updated_at: now,
       };
       state.documents.push(row);
       return [{ insertId: row.document_id }];
@@ -362,6 +381,26 @@ test("valid PDF upload → 201 ready, with document, chunks and vectors stored",
   assert.deepEqual(storedFiles(), [doc.storage_path]);
 });
 
+
+test("duplicate PDF upload by the same user is rejected and removed", async () => {
+  const dbState = createFakeDb();
+  const geminiCalls = fakeGemini();
+
+  const first = await upload(uploadForm({ name: "Original_Guide.pdf" }));
+  const duplicate = await upload(uploadForm({ name: "Renamed_Guide.pdf" }));
+
+  assert.equal(first.status, 201);
+  assert.equal(duplicate.status, 400);
+  assert.equal(
+    duplicate.body.msg,
+    'This PDF has already been uploaded as "Original_Guide.pdf".',
+  );
+
+  assert.equal(dbState.documents.length, 1);
+  assert.match(dbState.documents[0].file_hash, /^[a-f0-9]{64}$/);
+  assert.equal(geminiCalls.length, 1);
+  assert.deepEqual(storedFiles(), [dbState.documents[0].storage_path]);
+});
 test("ownership comes from the token: a user cannot upload as someone else", async () => {
   const dbState = createFakeDb();
   fakeGemini();

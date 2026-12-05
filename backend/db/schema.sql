@@ -112,12 +112,14 @@ CREATE TABLE `documents` (
     `mime_type` VARCHAR(128) NOT NULL DEFAULT 'application/pdf',
     `storage_path` VARCHAR(1024) NOT NULL,
     `byte_size` BIGINT NOT NULL DEFAULT 0,
+    `file_hash` CHAR(64) NULL,
     `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
     `error_message` TEXT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (`user_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
-    INDEX `idx_documents_user_created` (`user_id`, `created_at`)
+    INDEX `idx_documents_user_created` (`user_id`, `created_at`),
+    UNIQUE KEY `uniq_documents_user_file_hash` (`user_id`, `file_hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 DROP TABLE IF EXISTS `document_chunks`;
