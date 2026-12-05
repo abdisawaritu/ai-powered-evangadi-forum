@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, test } from "node:test";
 import express from "express";
+import { withActiveAccount } from "../test-support/active-account.js";
 
 // Configure test settings before importing application modules.
 process.env.JWT_SECRET ||= "rag-multi-document-test-secret";
@@ -238,7 +239,7 @@ function createFakeDb({
 } = {}) {
   const calls = [];
 
-  db.execute = async (rawSql, params) => {
+  db.execute = withActiveAccount(async (rawSql, params) => {
     const sql = rawSql.replace(/\s+/g, " ").trim();
 
     calls.push({ sql, params });
@@ -309,7 +310,7 @@ function createFakeDb({
     }
 
     throw new Error(`Unexpected SQL: ${sql}`);
-  };
+  });
 
   return calls;
 }

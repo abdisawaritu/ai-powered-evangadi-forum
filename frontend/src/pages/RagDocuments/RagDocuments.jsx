@@ -27,22 +27,19 @@ async function fetchDocuments() {
   if (!Array.isArray(response?.data))
     throw new Error("Unexpected document list.");
   return response.data;
-
-/** Friendly upload failure text plus the safe backend detail. */
-function getUploadErrorMessage(error) {
-  if (error?.code === "ECONNABORTED") {
-    return "Upload failed. The server took too long to process the PDF. Please try again.";
-  }
-  const detail = getErrorDetail(error);
-  return detail
-    ? `Upload failed. ${detail}`
-    : "Upload failed. Please try again.";
 }
 export default function RagDocuments() {
   const [requestState, setRequestState] = useState(null);
 
-  // Document currently open in the pdf reader
-  const [selectedId, setSelectedId] = useState(null);
+  // Document currently open in the pdf reader.
+  // A ?document=<id> link (used by the admin page) sets the initial one.
+  const [searchParams] = useSearchParams();
+  const [selectedId, setSelectedId] = useState(() => {
+    const requestedId = Number(searchParams.get("document"));
+    return Number.isInteger(requestedId) && requestedId > 0
+      ? requestedId
+      : null;
+  });
 
   // Documents selected for semantic search and AI answers
   const [selectedDocumentIds, setSelectedDocumentIds] = useState([]);
@@ -90,8 +87,14 @@ export default function RagDocuments() {
     const version = ++requestVersion.current;
     void fetchDocuments()
       .then((documents) => {
-        if (version === requestVersion.current)
-          setRequestState({ status: "success", documents });
+        if (version !== requestVersion.current) return;
+        setRequestState({ status: "success", documents });
+        // Drop a ?document= id that is not in this user's library.
+        setSelectedId((current) =>
+          documents.some((document) => document.document_id === current)
+            ? current
+            : null,
+        );
       })
       .catch((error) => {
         if (version === requestVersion.current)
@@ -114,7 +117,6 @@ export default function RagDocuments() {
     setIsUploading(true);
     return true;
   };
-  const [searchParams] = useSearchParams();
 
   const handleUpload = async (file) => {
     // 1. Prevent unauthorized or overlapping upload operations.
@@ -319,30 +321,6 @@ const handleOpenSource = (documentId, page) => {
   }));
 };
 
-  // Auto-select the document ID from the query parameter, if present.
-  useEffect(() => {
-    const documentId = searchParams.get("document");
-    if (documentId && requestState?.status === "success") {
-      setSelectedId(documentId);
-    }
-  }, [requestState, searchParams]);
-
-  const libraryStatus = requestState === null ? "loading" : requestState.status;
-  const documents =
-    requestState?.status === "success" ? requestState.documents : [];
-  const selectedDocument =
-    documents.find((document) => document.document_id === selectedId) ?? null;
-
-  useEffect(() => {
-    const requestedId = Number(searchParams.get("document"));
-    if (
-      Number.isInteger(requestedId) &&
-      requestedId > 0 &&
-      documents.some((document) => document.document_id === requestedId)
-    ) {
-      setSelectedId(requestedId);
-    }
-  }, [searchParams, requestState]);
 
   return (
     <div className={styles.ragDocuments}>
@@ -356,10 +334,6 @@ const handleOpenSource = (documentId, page) => {
         </h1>
         <p className={styles.ragDocuments__description}>
           Upload study or reference PDFs to your private workspace.Select ready documents for semantic search and AI-assisted analysis. Open individual PDFs to read and explore their content. Your uploaded documents are private to your account.
-          Upload study or reference PDFs to your own workspace. Each file is
-          indexed for semantic search and optional AI answers that cite passages
-          from that document only. File size limits apply on the server; other
-          users never see your uploads.
         </p>
       </section>
       {requestState?.status === "error" && (
