@@ -23,6 +23,7 @@ import {
 } from "../../services/question/question.service.js";
 import { reportService } from "../../services/report/report.service.js";
 import styles from "./QuestionDetails.module.css";
+import TranslatePost from "../../components/TranslatePost/TranslatePost.jsx";
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const ANSWER_MIN_LENGTH = 20;
@@ -599,6 +600,7 @@ function QuestionDetailsContent({ questionHash }) {
             </>
           )}
 
+          <TranslatePost text={question.content} />
           <footer className={styles.questionDetails__questionActions}>
             {isOwnQuestion && isEditingQuestion && (
               <>
@@ -771,6 +773,11 @@ function QuestionDetailsContent({ questionHash }) {
                     </span>
                   </span>
                 </header>
+                <div className={styles.questionDetails__content}>
+                  <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
+                </div>
+
+                <TranslatePost text={answer.content} />
                 {editingAnswerId === answer.id ? (
                   <textarea
                     value={editAnswerContent}
