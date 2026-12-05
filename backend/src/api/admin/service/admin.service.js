@@ -1,5 +1,9 @@
 import { safeExecute } from "../../../../db/config.js";
-import { BadRequestError, NotFoundError } from "../../../utils/errors/index.js";
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+} from "../../../utils/errors/index.js";
 
 const isMissingModerationSchema = (error) =>
   error?.code === "ER_BAD_FIELD_ERROR" ||
@@ -30,6 +34,32 @@ const writeAuditLog = async ({
     );
   } catch (error) {
     if (!isMissingModerationSchema(error)) throw error;
+  }
+};
+
+const findUserAccess = async (userId) => {
+  const rows = await safeExecute(
+    "SELECT user_id, role, account_status FROM users WHERE user_id = ? LIMIT 1",
+    [userId],
+  );
+  return rows[0];
+};
+
+/**
+ * Guards every change to a user's account status: an administrator's status may
+ * only be changed by an active administrator. Both roles are read from the
+ * database here, so the rule holds whichever route or caller reaches it.
+ */
+const assertMayChangeAccountStatus = async ({ actorId, targetUserId }) => {
+  const target = await findUserAccess(targetUserId);
+  if (!target) throw new NotFoundError("User not found");
+  if (target.role !== "admin") return;
+
+  const actor = await findUserAccess(actorId);
+  if (actor?.role !== "admin" || actor.account_status !== "active") {
+    throw new ForbiddenError(
+      "Only an administrator can change an administrator's account status",
+    );
   }
 };
 
@@ -122,11 +152,10 @@ export const updateAdminUserAccountStateService = async ({
     throw new BadRequestError("You cannot suspend or ban your own account");
   }
 
-  const rows = await safeExecute(
-    "SELECT user_id FROM users WHERE user_id = ? LIMIT 1",
-    [parsedId],
-  );
-  if (!rows.length) throw new NotFoundError("User not found");
+  await assertMayChangeAccountStatus({
+    actorId: actingAdminId,
+    targetUserId: parsedId,
+  });
 
   let suspendedUntil = null;
   if (state === "suspended") {
@@ -244,7 +273,7 @@ export const moderateAnswerService = async ({
          deleted_at = CASE WHEN ? = 'deleted' THEN CURRENT_TIMESTAMP ELSE NULL END,
          updated_at = CURRENT_TIMESTAMP
      WHERE answer_id = ?`,
-    [action, ActorId, action, action, answerId],
+    [action, actorId, action, action, answerId],
   );
   await writeAuditLog({
     actorId,
@@ -358,6 +387,11 @@ export const resolveAdminReportService = async ({
       throw new BadRequestError(
         "Suspend and ban actions can only be applied to user reports",
       );
+    // Runs before any write, so a refused review leaves the report pending.
+    await assertMayChangeAccountStatus({
+      actorId,
+      targetUserId: report.target_id,
+    });
     let suspendedUntil = null;
     if (action === "suspend") {
       const days = Number(suspensionDays);

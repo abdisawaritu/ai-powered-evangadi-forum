@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import express from 'express';
+import { withActiveAccount } from '../test-support/active-account.js';
 
 process.env.JWT_SECRET ||= 'question-routes-test-secret';
 
@@ -30,7 +31,7 @@ const token = jwt.sign({ id: 7, firstName: 'Ada', lastName: 'Lovelace' }, proces
 /** Replaces the pool's execute() for one request so no real database is used. */
 const withDatabase = async (execute, action) => {
   const originalExecute = db.execute;
-  db.execute = execute;
+  db.execute = withActiveAccount(execute);
   try {
     return await action();
   } finally {

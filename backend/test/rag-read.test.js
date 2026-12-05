@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import express from "express";
+import { withActiveAccount } from "../test-support/active-account.js";
 
 process.env.JWT_SECRET ||= "rag-read-test-secret";
 
@@ -97,7 +98,7 @@ const failIfCalled = async () => {
 
 const withDatabase = async (execute, action) => {
   const originalExecute = db.execute;
-  db.execute = execute;
+  db.execute = withActiveAccount(execute);
   try {
     return await action();
   } finally {

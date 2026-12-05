@@ -8,6 +8,22 @@ if (!JWT_SECRET) {
   throw new Error("JWT_SECRET environment variable is required");
 }
 
+/**
+ * Why this account may not be used right now, or null if it may.
+ * Same rules as loginService; an expired suspension no longer restricts
+ * (the next login clears it, so nothing is written here).
+ */
+const getAccountRestriction = ({ account_status, suspended_until }) => {
+  if (account_status === "banned") return "Your account has been banned";
+  if (
+    account_status === "suspended" &&
+    (!suspended_until || new Date(suspended_until) > new Date())
+  ) {
+    return "Your account is temporarily suspended";
+  }
+  return null;
+};
+
 export const authenticateUser = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
@@ -20,8 +36,20 @@ export const authenticateUser = async (req, res, next) => {
   try {
     const payload = jwt.verify(token, JWT_SECRET);
 
-    if (payload.accountStatus === "banned") {
-      return next(new UnauthenticatedError("Your account has been banned"));
+    // The token only proves who is calling. Whether that account may still be
+    // used is read from the database, so a ban or suspension applies at once.
+    // A failed lookup falls through to a 500: never let the request pass, and
+    // do not answer 401, which would sign every client out.
+    const [account] = await safeExecute(
+      "SELECT account_status, suspended_until FROM users WHERE user_id = ? LIMIT 1",
+      [payload.id ?? null],
+    );
+    if (!account) {
+      return next(new UnauthenticatedError("Authentication invalid"));
+    }
+    const restriction = getAccountRestriction(account);
+    if (restriction) {
+      return next(new UnauthenticatedError(restriction));
     }
 
     req.user = {
@@ -30,7 +58,7 @@ export const authenticateUser = async (req, res, next) => {
       lastName: payload.lastName,
       email: payload.email,
       role: payload.role || "user",
-      accountStatus: payload.accountStatus || "active",
+      accountStatus: "active",
     };
 
     next();

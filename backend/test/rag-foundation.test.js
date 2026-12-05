@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
+import { withActiveAccount } from "../test-support/active-account.js";
 
 // Test-only settings (set before modules read them; dotenv never overrides).
 process.env.JWT_SECRET ||= "rag-foundation-test-secret";
@@ -83,7 +84,7 @@ const failIfCalled = async () => {
 
 const withDatabase = async (execute, action) => {
   const originalExecute = db.execute;
-  db.execute = execute;
+  db.execute = withActiveAccount(execute);
   try {
     return await action();
   } finally {
