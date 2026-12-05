@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ReactMarkdown from "react-markdown";
 import { translatePost } from "../../services/translation/translation.service.js";
 import styles from "./TranslatePost.module.css";
 
@@ -8,15 +9,24 @@ const LANGUAGES = [
   { code: "en", label: "English" },
 ];
 
-export default function TranslatePost({ text }) {
+export default function TranslatePost({ title, text }) {
   const [targetLanguage, setTargetLanguage] = useState("am");
   const [translation, setTranslation] = useState(null);
   const [showTranslation, setShowTranslation] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // The title (questions only) is translated together with the body.
+  const source = title ? `# ${title}\n\n${text}` : text;
+
+  // A saved translation counts only for this exact text and selected language,
+  // so it is dropped from view after an edit or a language change.
+  const hasTranslation =
+    translation?.source === source &&
+    translation.targetLanguage === targetLanguage;
+
   async function handleTranslate() {
-    if (translation?.targetLanguage === targetLanguage) {
+    if (hasTranslation) {
       setShowTranslation(true);
       return;
     }
@@ -25,8 +35,8 @@ export default function TranslatePost({ text }) {
     setError("");
 
     try {
-      const result = await translatePost(text, targetLanguage);
-      setTranslation(result);
+      const result = await translatePost(source, targetLanguage);
+      setTranslation({ ...result, targetLanguage, source });
       setShowTranslation(true);
     }  catch (error) {
   console.error("Translation request failed:", error);
@@ -66,7 +76,7 @@ export default function TranslatePost({ text }) {
           {loading ? "Translating…" : "Translate"}
         </button>
 
-        {translation && (
+        {hasTranslation && (
           <button
             type="button"
             onClick={() => setShowTranslation((visible) => !visible)}
@@ -78,7 +88,7 @@ export default function TranslatePost({ text }) {
 
       {error && <p className={styles.error}>{error}</p>}
 
-      {showTranslation && translation && (
+      {showTranslation && hasTranslation && (
         <div className={styles.translation} aria-live="polite">
           <p className={styles.label}>
             Machine translated ·{" "}
@@ -88,7 +98,12 @@ export default function TranslatePost({ text }) {
               )?.label
             }
           </p>
-          <p className={styles.text}>{translation.translatedText}</p>
+          <div className={styles.text}>
+            {/* h3: the page already has its own h1 */}
+            <ReactMarkdown components={{ h1: "h3" }}>
+              {translation.translatedText}
+            </ReactMarkdown>
+          </div>
         </div>
       )}
     </section>

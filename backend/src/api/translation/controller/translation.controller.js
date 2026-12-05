@@ -1,6 +1,7 @@
 import { isSupportedLanguage, translateText } from "../service/translation.service.js";
 
-const MAX_TEXT_LENGTH = 12_000;
+// 12,000 for the post body, plus a question title (255) sent with it.
+const MAX_TEXT_LENGTH = 12_300;
 
 export async function createTranslation(req, res, next) {
   try {

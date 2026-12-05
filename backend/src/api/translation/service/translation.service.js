@@ -71,10 +71,14 @@ function isTemporaryProviderError(error) {
   );
 }
 
-async function generateTranslation(modelName, prompt) {
+// One limit for all attempts together, kept below the frontend's 30 s timeout.
+const TRANSLATION_TIME_LIMIT_MS = 25_000;
+
+async function generateTranslation(modelName, prompt, abortSignal) {
   const response = await ai.models.generateContent({
     model: modelName,
     contents: prompt,
+    config: { abortSignal },
   });
 
   const translatedText = response.text?.trim();
@@ -86,7 +90,11 @@ async function generateTranslation(modelName, prompt) {
   return translatedText;
 }
 
-export async function translateText(text, targetLanguage) {
+export async function translateText(
+  text,
+  targetLanguage,
+  { timeLimitMs = TRANSLATION_TIME_LIMIT_MS } = {},
+) {
   const languageName = LANGUAGES[targetLanguage];
 
   if (!languageName) {
@@ -110,8 +118,10 @@ ${text}
   const primaryModel = process.env.GEMINI_TEXT_MODEL || "gemini-3.8-flash";
   const fallbackModel = "gemini-3.6-flash";
 
+  const signal = AbortSignal.timeout(timeLimitMs);
+
   try {
-    return await generateTranslation(primaryModel, prompt);
+    return await generateTranslation(primaryModel, prompt, signal);
   } catch (error) {
     if (!isTemporaryProviderError(error)) throw error;
 
@@ -119,12 +129,12 @@ ${text}
     await sleep(700);
 
     try {
-      return await generateTranslation(primaryModel, prompt);
+      return await generateTranslation(primaryModel, prompt, signal);
     } catch (retryError) {
       if (!isTemporaryProviderError(retryError)) throw retryError;
 
       console.warn(`Retrying with fallback model ${fallbackModel}.`);
-      return await generateTranslation(fallbackModel, prompt);
+      return await generateTranslation(fallbackModel, prompt, signal);
     }
   }
 }

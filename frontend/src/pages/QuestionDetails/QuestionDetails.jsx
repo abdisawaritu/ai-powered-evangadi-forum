@@ -600,7 +600,7 @@ function QuestionDetailsContent({ questionHash }) {
             </>
           )}
 
-          <TranslatePost text={question.content} />
+          <TranslatePost title={question.title} text={question.content} />
           <footer className={styles.questionDetails__questionActions}>
             {isOwnQuestion && isEditingQuestion && (
               <>
@@ -773,11 +773,6 @@ function QuestionDetailsContent({ questionHash }) {
                     </span>
                   </span>
                 </header>
-                <div className={styles.questionDetails__content}>
-                  <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
-                </div>
-
-                <TranslatePost text={answer.content} />
                 {editingAnswerId === answer.id ? (
                   <textarea
                     value={editAnswerContent}
@@ -791,6 +786,7 @@ function QuestionDetailsContent({ questionHash }) {
                     <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
                   </div>
                 )}
+                <TranslatePost text={answer.content} />
                 <footer className={styles.questionDetails__questionActions}>
                   <button
                     className={styles.questionDetails__secondaryButton}
