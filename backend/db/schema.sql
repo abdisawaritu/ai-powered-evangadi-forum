@@ -14,6 +14,10 @@ CREATE TABLE `users` (
     `last_name` VARCHAR(50) NOT NULL,
     `email` VARCHAR(320) NOT NULL UNIQUE,
     `password_hash` VARCHAR(255) NOT NULL,
+    `role` ENUM('user', 'moderator', 'admin') NOT NULL DEFAULT 'user',
+    `account_status` ENUM('active', 'suspended', 'banned') NOT NULL DEFAULT 'active',
+    `suspended_until` TIMESTAMP NULL,
+    `suspension_reason` VARCHAR(255) NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CHECK (`email` = LOWER(`email`)),
@@ -33,12 +37,18 @@ CREATE TABLE `questions` (
     `user_id` INT NOT NULL,
     `title` VARCHAR(255) NOT NULL,
     `content` TEXT NOT NULL, -- Detailed content including code sections
+    `moderation_status` ENUM('visible', 'hidden', 'deleted') NOT NULL DEFAULT 'visible',
+    `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
+    `deleted_at` TIMESTAMP NULL,
+    `moderated_by` INT NULL,
+    `moderated_at` TIMESTAMP NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CHECK (CHAR_LENGTH(`title`) >= 5),
     CHECK (CHAR_LENGTH(`content`) >= 10),
     
     FOREIGN KEY (`user_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    FOREIGN KEY (`moderated_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
     
     INDEX `idx_questions_user_id` (`user_id`),
     INDEX `idx_questions_created_at` (`created_at`),
@@ -74,11 +84,17 @@ CREATE TABLE `answers` (
     `question_id` INT NOT NULL,
     `user_id` INT NOT NULL,
     `content` TEXT NOT NULL, -- Content including code sections
+    `moderation_status` ENUM('visible', 'hidden', 'deleted') NOT NULL DEFAULT 'visible',
+    `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
+    `deleted_at` TIMESTAMP NULL,
+    `moderated_by` INT NULL,
+    `moderated_at` TIMESTAMP NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     
     FOREIGN KEY (`question_id`) REFERENCES `questions`(`question_id`) ON DELETE CASCADE,
     FOREIGN KEY (`user_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    FOREIGN KEY (`moderated_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
     
     INDEX `idx_answers_question_id` (`question_id`),
     INDEX `idx_answers_user_id` (`user_id`),
@@ -129,6 +145,47 @@ CREATE TABLE `document_chunk_vectors` (
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (`chunk_id`) REFERENCES `document_chunks`(`chunk_id`) ON DELETE CASCADE,
     UNIQUE KEY `uniq_chunk_vectors_chunk_id` (`chunk_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 6. Moderation audit log
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `moderation_audit_logs`;
+CREATE TABLE `moderation_audit_logs` (
+    `log_id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `actor_id` INT NOT NULL,
+    `target_type` ENUM('question', 'answer', 'user', 'role') NOT NULL,
+    `target_id` BIGINT UNSIGNED NOT NULL,
+    `action_type` VARCHAR(64) NOT NULL,
+    `note` VARCHAR(500) NULL,
+    `metadata` JSON NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`actor_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    INDEX `idx_moderation_audit_target` (`target_type`, `target_id`),
+    INDEX `idx_moderation_audit_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 7. Reports
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `reports`;
+CREATE TABLE `reports` (
+    `report_id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `reporter_id` INT NOT NULL,
+    `target_type` ENUM('question','answer','user') NOT NULL,
+    `target_id` INT NOT NULL,
+    `reason` ENUM('spam','harassment','inappropriate','incorrect','duplicate','other') NOT NULL,
+    `description` TEXT NULL,
+    `status` ENUM('pending','resolved','dismissed') NOT NULL DEFAULT 'pending',
+    `resolved_by` INT NULL,
+    `resolved_at` TIMESTAMP NULL,
+    `resolution_action` ENUM('none','hide','delete','suspend','ban') NOT NULL DEFAULT 'none',
+    `resolution_note` VARCHAR(500) NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`reporter_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    FOREIGN KEY (`resolved_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
+    INDEX `idx_reports_status_created` (`status`, `created_at`),
+    UNIQUE KEY `uniq_reporter_target` (`reporter_id`, `target_type`, `target_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

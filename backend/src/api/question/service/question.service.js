@@ -1,10 +1,10 @@
-import crypto from 'crypto';
-import { db, safeExecute } from '../../../../db/config.js';
+import crypto from "crypto";
+import { db, safeExecute } from "../../../../db/config.js";
 import {
   BadRequestError,
   NotFoundError,
   ServiceUnavailableError,
-} from '../../../utils/errors/index.js';
+} from "../../../utils/errors/index.js";
 import {
   cosineSimilarity,
   generateRequiredTextEmbedding,
@@ -12,7 +12,7 @@ import {
   normalizeQuestionText,
   normalizeVectorSearchOptions,
   parseStoredEmbedding,
-} from './vector.service.js';
+} from "./vector.service.js";
 
 export {
   cosineSimilarity,
@@ -27,14 +27,10 @@ export {
  * Creates a new question and automatically generates its vector embedding.
  */
 export const createQuestionWithVectorService = async (
-  {
-    title,
-    content,
-    userId,
-  },
+  { title, content, userId },
   embeddingGenerator = generateRequiredTextEmbedding,
 ) => {
-  const questionHash = crypto.randomBytes(8).toString('hex');
+  const questionHash = crypto.randomBytes(8).toString("hex");
   const sourceText = normalizeQuestionText({ title, content });
 
   const insertQuestionSql = `
@@ -48,18 +44,15 @@ export const createQuestionWithVectorService = async (
 
   let embedding;
   try {
-    const result = await embeddingGenerator(
-      sourceText,
-      'RETRIEVAL_DOCUMENT',
-    );
-    if (result?.status !== 'ready' || !isValidEmbedding(result.vector)) {
-      throw new Error('Gemini returned an invalid question embedding');
+    const result = await embeddingGenerator(sourceText, "RETRIEVAL_DOCUMENT");
+    if (result?.status !== "ready" || !isValidEmbedding(result.vector)) {
+      throw new Error("Gemini returned an invalid question embedding");
     }
     embedding = result.vector;
   } catch (error) {
-    console.error('Failed to generate question embedding:', error.message);
+    console.error("Failed to generate question embedding:", error.message);
     throw new ServiceUnavailableError(
-      'Question embedding is unavailable; the question was not created.',
+      "Question embedding is unavailable; the question was not created.",
     );
   }
 
@@ -83,7 +76,7 @@ export const createQuestionWithVectorService = async (
       questionId,
       sourceText,
       JSON.stringify(embedding),
-      'ready',
+      "ready",
     ]);
 
     await connection.commit();
@@ -105,12 +98,12 @@ export const createQuestionWithVectorService = async (
         connection.destroy();
         throw new AggregateError(
           [error, rollbackError],
-          'Question creation failed and its transaction could not be rolled back.',
+          "Question creation failed and its transaction could not be rolled back.",
         );
       }
     }
-    if (error?.code === 'ER_NO_REFERENCED_ROW_2') {
-      throw new BadRequestError('User does not exist.');
+    if (error?.code === "ER_NO_REFERENCED_ROW_2") {
+      throw new BadRequestError("User does not exist.");
     }
     throw error;
   } finally {
@@ -124,24 +117,23 @@ export const createQuestionWithVectorService = async (
  * Lists questions with optional keyword search and 'mine' filter.
  */
 export const getQuestionsService = async ({ search, mine, userId }) => {
-  let whereClauses = [];
+  let whereClauses = ["q.moderation_status = 'visible'", "q.is_deleted = 0"];
   let params = [];
 
-  const isMine =
-    mine === true || mine === 'true' || mine === 1 || mine === '1';
+  const isMine = mine === true || mine === "true" || mine === 1 || mine === "1";
   if (isMine && userId) {
-    whereClauses.push('q.user_id = ?');
+    whereClauses.push("q.user_id = ?");
     params.push(userId);
   }
 
   if (search && search.trim()) {
-    whereClauses.push('(q.title LIKE ? OR q.content LIKE ?)');
+    whereClauses.push("(q.title LIKE ? OR q.content LIKE ?)");
     const term = `%${search.trim()}%`;
     params.push(term, term);
   }
 
   const whereSql =
-    whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
   const sql = `
     SELECT 
@@ -157,7 +149,7 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
       COUNT(a.answer_id) AS answerCount
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
-    LEFT JOIN answers a ON q.question_id = a.question_id
+    LEFT JOIN answers a ON q.question_id = a.question_id AND a.moderation_status = 'visible' AND a.is_deleted = 0
     ${whereSql}
     GROUP BY q.question_id
     ORDER BY q.created_at DESC
@@ -166,7 +158,7 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
 
   const rows = await safeExecute(sql, params);
 
-  const data = rows.map(r => ({
+  const data = rows.map((r) => ({
     id: r.id,
     questionHash: r.questionHash,
     title: r.title,
@@ -186,8 +178,8 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
     meta: {
       limit: 100,
       total: data.length,
-      sortBy: 'newest',
-      sortOrder: 'desc',
+      sortBy: "newest",
+      sortOrder: "desc",
     },
   };
 };
@@ -195,7 +187,7 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
 /**
  * Fetches single question by questionHash along with all its answers.
  */
-export const getSingleQuestionService = async questionHash => {
+export const getSingleQuestionService = async (questionHash) => {
   const questionSql = `
     SELECT 
       q.question_id AS id,
@@ -209,13 +201,13 @@ export const getSingleQuestionService = async questionHash => {
       u.last_name AS author_lastName
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
-    WHERE q.question_hash = ?
+    WHERE q.question_hash = ? AND q.moderation_status = 'visible' AND q.is_deleted = 0
     LIMIT 1
   `;
 
   const questionRows = await safeExecute(questionSql, [questionHash]);
   if (!questionRows || questionRows.length === 0) {
-    throw new NotFoundError('Question not found');
+    throw new NotFoundError("Question not found");
   }
 
   const q = questionRows[0];
@@ -231,13 +223,13 @@ export const getSingleQuestionService = async questionHash => {
       u.last_name AS author_lastName
     FROM answers a
     JOIN users u ON a.user_id = u.user_id
-    WHERE a.question_id = ?
+    WHERE a.question_id = ? AND a.moderation_status = 'visible' AND a.is_deleted = 0
     ORDER BY a.created_at ASC
   `;
 
   const answerRows = await safeExecute(answersSql, [q.id]);
 
-  const answers = answerRows.map(a => ({
+  const answers = answerRows.map((a) => ({
     id: a.id,
     content: a.content,
     createdAt: a.createdAt,
@@ -282,13 +274,13 @@ export const searchQuestionsSemanticService = async ({
 }) => {
   const options = normalizeVectorSearchOptions({ k, threshold });
   const queryText = query
-    .normalize('NFKC')
-    .replace(/\s+/g, ' ')
+    .normalize("NFKC")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
   const { vector: queryVector } = await generateRequiredTextEmbedding(
     queryText,
-    'RETRIEVAL_QUERY',
+    "RETRIEVAL_QUERY",
   );
 
   const vectorsSql = `
@@ -336,8 +328,8 @@ export const searchQuestionsSemanticService = async ({
     };
   }
 
-  const questionIds = topHits.map(h => h.questionId);
-  const placeholders = questionIds.map(() => '?').join(',');
+  const questionIds = topHits.map((h) => h.questionId);
+  const placeholders = questionIds.map(() => "?").join(",");
 
   const detailsSql = `
     SELECT 
@@ -353,8 +345,8 @@ export const searchQuestionsSemanticService = async ({
       COUNT(DISTINCT a.answer_id) AS answerCount
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
-    LEFT JOIN answers a ON q.question_id = a.question_id
-    WHERE q.question_id IN (${placeholders})
+    LEFT JOIN answers a ON q.question_id = a.question_id AND a.moderation_status = 'visible' AND a.is_deleted = 0
+    WHERE q.question_id IN (${placeholders}) AND q.is_deleted = 0
     GROUP BY q.question_id, u.user_id
   `;
 
@@ -418,17 +410,17 @@ export const getSimilarQuestionsService = async ({
       qv.source_text
     FROM questions q
     LEFT JOIN question_vectors qv ON q.question_id = qv.question_id
-    WHERE q.question_hash = ?
+    WHERE q.question_hash = ? AND q.is_deleted = 0
     LIMIT 1
   `;
   const sourceRows = await safeExecute(sourceSql, [questionHash]);
   if (!sourceRows || sourceRows.length === 0) {
-    throw new NotFoundError('Question not found');
+    throw new NotFoundError("Question not found");
   }
 
   const sourceQuestionId = sourceRows[0].question_id;
   const sourceVector =
-    sourceRows[0].status === 'ready' &&
+    sourceRows[0].status === "ready" &&
     sourceRows[0].source_text ===
       normalizeQuestionText({
         title: sourceRows[0].title,
@@ -494,8 +486,8 @@ export const getSimilarQuestionsService = async ({
     };
   }
 
-  const questionIds = topHits.map(h => h.questionId);
-  const placeholders = questionIds.map(() => '?').join(',');
+  const questionIds = topHits.map((h) => h.questionId);
+  const placeholders = questionIds.map(() => "?").join(",");
 
   const detailsSql = `
     SELECT 
@@ -511,8 +503,8 @@ export const getSimilarQuestionsService = async ({
       COUNT(DISTINCT a.answer_id) AS answerCount
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
-    LEFT JOIN answers a ON q.question_id = a.question_id
-    WHERE q.question_id IN (${placeholders})
+    LEFT JOIN answers a ON q.question_id = a.question_id AND a.moderation_status = 'visible' AND a.is_deleted = 0
+    WHERE q.question_id IN (${placeholders}) AND q.is_deleted = 0
     GROUP BY q.question_id, u.user_id
   `;
 
@@ -553,4 +545,65 @@ export const getSimilarQuestionsService = async ({
       questionHash,
     },
   };
+};
+
+export const updateQuestionService = async ({
+  questionHash,
+  userId,
+  title,
+  content,
+}) => {
+  const rows = await safeExecute(
+    `SELECT question_id, user_id, is_deleted
+     FROM questions
+     WHERE question_hash = ? LIMIT 1`,
+    [questionHash],
+  );
+  if (!rows.length) throw new NotFoundError("Question not found");
+
+  const question = rows[0];
+  if (question.is_deleted) throw new NotFoundError("Question not found");
+  if (Number(question.user_id) !== Number(userId)) {
+    throw new BadRequestError("You are not authorized to edit this question.");
+  }
+
+  await safeExecute(
+    `UPDATE questions SET title = ?, content = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE question_id = ? AND is_deleted = 0`,
+    [title, content, question.question_id],
+  );
+
+  return { questionId: question.question_id, questionHash, title, content };
+};
+
+/**
+ * Soft-delete only the question. Existing answers remain in the database,
+ * preserving their foreign-key relationship and discussion history.
+ */
+export const deleteQuestionService = async ({ questionHash, userId }) => {
+  const rows = await safeExecute(
+    `SELECT question_id, user_id, is_deleted
+     FROM questions
+     WHERE question_hash = ? LIMIT 1`,
+    [questionHash],
+  );
+  if (!rows.length) throw new NotFoundError("Question not found");
+
+  const question = rows[0];
+  if (question.is_deleted) throw new NotFoundError("Question not found");
+  if (Number(question.user_id) !== Number(userId)) {
+    throw new BadRequestError(
+      "You are not authorized to delete this question.",
+    );
+  }
+
+  await safeExecute(
+    `UPDATE questions
+     SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP,
+         moderation_status = 'deleted', updated_at = CURRENT_TIMESTAMP
+     WHERE question_id = ?`,
+    [question.question_id],
+  );
+
+  return { message: "Question deleted successfully." };
 };

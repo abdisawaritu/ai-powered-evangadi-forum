@@ -50,7 +50,10 @@ async function createQuestion({ title, content }) {
     );
     return response.data?.data;
   } catch (error) {
-    throw handleQuestionError(error, "Failed to post question. Please try again.");
+    throw handleQuestionError(
+      error,
+      "Failed to post question. Please try again.",
+    );
   }
 }
 
@@ -68,7 +71,10 @@ async function generateQuestionDraftCoach({ title, content }) {
     );
     return response.data?.data;
   } catch (error) {
-    throw handleQuestionError(error, "Draft Coach is unavailable. Please try again later.");
+    throw handleQuestionError(
+      error,
+      "Draft Coach is unavailable. Please try again later.",
+    );
   }
 }
 
@@ -161,6 +167,46 @@ async function searchQuestionsSemantic(query, { k, threshold } = {}) {
   }
 }
 
+/**
+ * Updates a question.
+ * @param {string} questionHash
+ * @param {{ title?: string, content?: string }} payload
+ * @returns {Promise<{ id: number, questionHash: string, title: string, content: string }>}
+ */
+async function updateQuestion(questionHash, payload) {
+  try {
+    const response = await apiClient.patch(
+      `/api/questions/${encodeURIComponent(questionHash)}`,
+      payload,
+    );
+    return response.data?.data;
+  } catch (error) {
+    throw handleQuestionError(
+      error,
+      "Failed to update question. Please try again.",
+    );
+  }
+}
+
+/**
+ * Deletes a question.
+ * @param {string} questionHash
+ * @returns {Promise<void>}
+ */
+async function deleteQuestion(questionHash) {
+  try {
+    const response = await apiClient.delete(
+      `/api/questions/${encodeURIComponent(questionHash)}`,
+    );
+    return response.data;
+  } catch (error) {
+    throw handleQuestionError(
+      error,
+      "Failed to delete question. Please try again.",
+    );
+  }
+}
+
 export const questionService = {
   createQuestion,
   generateQuestionDraftCoach,
@@ -169,6 +215,8 @@ export const questionService = {
   searchQuestionsSemantic,
   getSimilarQuestions,
   assessAnswerFit,
+  updateQuestion,
+  deleteQuestion,
 };
 export {
   createQuestion,
@@ -178,4 +226,6 @@ export {
   searchQuestionsSemantic,
   getSimilarQuestions,
   assessAnswerFit,
+  updateQuestion,
+  deleteQuestion,
 };
