@@ -66,3 +66,13 @@ node db/backfill-file-hashes.js --apply
 ```
 
 Documents whose PDF is missing, or that are not `ready`, are listed and keep an empty fingerprint, so duplicates of them are not detected.
+
+## AI chatbot tables
+
+Existing databases must also apply:
+
+```text
+backend/db/migrations/006_chatbot.sql
+```
+
+This creates `chat_sessions` and `chat_messages` with user ownership and cascading deletion.

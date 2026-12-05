@@ -4,6 +4,7 @@ import { MessageSquare } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import Navbar from "../Navbar/Navbar.jsx";
 import Sidebar from "../Sidebar/Sidebar.jsx";
+import Chat from "../../pages/Chat/Chat.jsx";
 import styles from "./Layout.module.css";
 
 /** Below this width the sidebar becomes a slide-in drawer (keep in sync with the CSS). */
@@ -89,6 +90,7 @@ export default function Layout() {
     if (path === "/questions/ask") return "Ask a question";
     if (path.startsWith("/question/")) return "Discussion";
     if (path === "/rag-documents") return "Knowledge base";
+    if (path === "/chat") return "AI Assistant";
     if (path === "/admin") return "Administration";
     return "Forum";
   };
@@ -106,6 +108,8 @@ export default function Layout() {
       return "Read the thread, review related topics, and reply with markdown if you can help.";
     if (path === "/rag-documents")
       return "Private PDF library: reader, semantic search, and AI answers with citations per document.";
+    if (path === "/chat")
+      return "Ask programming questions, debug errors, and continue saved conversations.";
     if (path === "/admin")
       return "Platform metrics, account management, content moderation, and audit activity.";
     return "";
@@ -178,6 +182,7 @@ export default function Layout() {
           </div>
         </footer>
       </div>
+      <Chat />
     </div>
   );
 }

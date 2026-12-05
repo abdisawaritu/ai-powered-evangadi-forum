@@ -6,6 +6,7 @@ import ragRoutes from "./rag/routes/rag.routes.js";
 import translationRoutes from "./translation/routes/translation.routes.js";
 import adminRoutes from "./admin/routes/admin.routes.js";
 import reportRoutes from "./report/report.routes.js";
+import chatRoutes from "./chat/chat.routes.js";
 
 export const mainRouter = express.Router();
 
@@ -28,3 +29,6 @@ mainRouter.use("/admin", adminRoutes);
 
 // Report routes
 mainRouter.use("/report", reportRoutes);
+
+// Chatbot routes
+mainRouter.use("/chat", chatRoutes);
