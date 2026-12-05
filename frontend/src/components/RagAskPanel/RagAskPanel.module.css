@@ -199,3 +199,129 @@
   font-size: var(--text-xs);
   font-style: italic;
 }
+
+/* Multi-document AI analysis scope */
+
+.ragAsk__scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-md);
+  background-color: var(--surface-container-low);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ragAsk__scope strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+.ragAsk__scopeList {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* Cross-document citation cards */
+
+.ragAsk__sourceList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.ragAsk__sourceCard {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  width: 100%;
+  padding: var(--spacing-md);
+  color: var(--text-primary);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.ragAsk__sourceCard:hover:not(:disabled) {
+  border-color: var(--primary);
+  background-color: var(--surface-hover);
+}
+
+.ragAsk__sourceCard:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.ragAsk__sourceCard:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.ragAsk__sourceCard svg {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+.ragAsk__sourceDetails {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ragAsk__sourceDetails strong {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+}
+
+/* Visible AI request progress */
+
+.ragAsk__loading {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md);
+  background-color: var(--surface-container-low);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.ragAsk__loading strong {
+  color: var(--text-primary);
+}
+
+.ragAsk__spinner {
+  flex-shrink: 0;
+  animation: ragAskSpin 1s linear infinite;
+}
+
+@keyframes ragAskSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ragAsk__spinner {
+    animation: none;
+  }
+}
