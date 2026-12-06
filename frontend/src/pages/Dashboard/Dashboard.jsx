@@ -102,11 +102,17 @@ function QuestionCard({ question, isMine }) {
 
 /** Quick-action links wait this long so the click pop is seen before the page changes. */
 const NAV_DELAY_MS = 320;
-const QUESTION_PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 10;
+const ALLOWED_PAGE_SIZES = [10, 20, 50];
 
 function parsePage(value) {
   const parsed = Number.parseInt(value, 10);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
+function parseLimit(value) {
+  const parsed = Number.parseInt(value, 10);
+  return ALLOWED_PAGE_SIZES.includes(parsed) ? parsed : DEFAULT_PAGE_SIZE;
 }
 
 export default function Dashboard() {
@@ -140,10 +146,11 @@ export default function Dashboard() {
   const keyword = searchParams.get("q")?.trim() || "";
   const semantic = searchParams.get("semantic")?.trim() || "";
   const page = parsePage(searchParams.get("page"));
+  const limit = parseLimit(searchParams.get("limit"));
   const isSearching = Boolean(keyword || semantic);
 
   // One result per request key; loading is derived (no setState in the effect body).
-  const requestKey = `${semantic ? "semantic" : "keyword"}:${semantic || keyword}:page=${page}`;
+  const requestKey = `${semantic ? "semantic" : "keyword"}:${semantic || keyword}:page=${page}:limit=${limit}`;
   const activeFiltersRef = useRef(`${semantic}|${keyword}`);
   const [result, setResult] = useState({
     key: null,
@@ -172,6 +179,19 @@ export default function Dashboard() {
     [searchParams, setSearchParams],
   );
 
+  const setLimitParam = useCallback(
+    (nextLimit) => {
+      const safeLimit = ALLOWED_PAGE_SIZES.includes(Number(nextLimit))
+        ? Number(nextLimit)
+        : DEFAULT_PAGE_SIZE;
+      const params = new URLSearchParams(searchParams);
+      params.set("limit", String(safeLimit));
+      params.delete("page");
+      setSearchParams(params);
+    },
+    [searchParams, setSearchParams],
+  );
+
   // Reset page when search filters change so every new filter starts from page 1.
   useEffect(() => {
     const activeFilters = `${semantic}|${keyword}`;
@@ -189,12 +209,12 @@ export default function Dashboard() {
     const request = semantic
       ? questionService.searchQuestionsSemantic(semantic, {
           page,
-          limit: QUESTION_PAGE_SIZE,
+          limit,
         })
       : questionService.getQuestions({
           search: keyword,
           page,
-          limit: QUESTION_PAGE_SIZE,
+          limit,
         });
 
     request
@@ -227,7 +247,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [keyword, semantic, page, requestKey, setPageParam]);
+  }, [keyword, semantic, page, limit, requestKey, setPageParam]);
 
   const stats = useMemo(
     () => ({
@@ -390,8 +410,11 @@ export default function Dashboard() {
           currentPage={paginationMeta?.currentPage || page}
           totalPages={paginationMeta?.totalPages || 0}
           totalItems={paginationMeta?.totalItems || 0}
+          limit={limit}
+          limitOptions={ALLOWED_PAGE_SIZES}
           isLoading={isLoading}
           onChange={setPageParam}
+          onLimitChange={setLimitParam}
         />
       </section>
     </div>

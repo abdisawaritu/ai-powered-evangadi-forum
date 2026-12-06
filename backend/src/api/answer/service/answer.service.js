@@ -3,7 +3,7 @@ import { BadRequestError, NotFoundError } from "../../../utils/errors/index.js";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
-const MAX_LIMIT = 50;
+const ALLOWED_LIMITS = new Set([10, 20, 50]);
 
 const normalizePagination = ({ page, limit }) => {
   const parsedPage = Number.parseInt(page, 10);
@@ -15,8 +15,8 @@ const normalizePagination = ({ page, limit }) => {
         ? parsedPage
         : DEFAULT_PAGE,
     limit:
-      Number.isInteger(parsedLimit) && parsedLimit > 0
-        ? Math.min(parsedLimit, MAX_LIMIT)
+      Number.isInteger(parsedLimit) && ALLOWED_LIMITS.has(parsedLimit)
+        ? parsedLimit
         : DEFAULT_LIMIT,
   };
 };

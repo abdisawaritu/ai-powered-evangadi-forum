@@ -27,8 +27,8 @@ export const getQuestionsValidation = [
     .toInt(),
   query("limit")
     .optional()
-    .isInt({ min: 1, max: 50 })
-    .withMessage("limit must be between 1 and 50")
+    .isIn(["10", "20", "50"])
+    .withMessage("limit must be one of 10, 20, or 50")
     .toInt(),
   validationErrorHandler,
 ];
@@ -44,8 +44,8 @@ export const getSingleQuestionValidation = [
     .toInt(),
   query("limit")
     .optional()
-    .isInt({ min: 1, max: 50 })
-    .withMessage("limit must be between 1 and 50")
+    .isIn(["10", "20", "50"])
+    .withMessage("limit must be one of 10, 20, or 50")
     .toInt(),
   validationErrorHandler,
 ];
@@ -72,8 +72,8 @@ export const searchQuestionsSemanticValidation = [
     .toInt(),
   query("limit")
     .optional()
-    .isInt({ min: 1, max: 50 })
-    .withMessage("limit must be between 1 and 50")
+    .isIn(["10", "20", "50"])
+    .withMessage("limit must be one of 10, 20, or 50")
     .toInt(),
   validationErrorHandler,
 ];

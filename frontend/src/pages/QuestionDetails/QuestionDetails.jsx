@@ -28,7 +28,8 @@ import TranslatePost from "../../components/TranslatePost/TranslatePost.jsx";
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const ANSWER_MIN_LENGTH = 20;
-const ANSWERS_PAGE_SIZE = 10;
+const DEFAULT_ANSWER_PAGE_SIZE = 10;
+const ALLOWED_ANSWER_PAGE_SIZES = [10, 20, 50];
 
 function getErrorMessage(error, fallback = "Unable to load question details.") {
   return (
@@ -97,6 +98,7 @@ function QuestionDetailsContent({ questionHash }) {
     status: "loading",
   });
   const [answersPage, setAnswersPage] = useState(1);
+  const [answersLimit, setAnswersLimit] = useState(DEFAULT_ANSWER_PAGE_SIZE);
   const [similarState, setSimilarState] = useState({
     hash: questionHash,
     status: "loading",
@@ -129,7 +131,7 @@ function QuestionDetailsContent({ questionHash }) {
     questionService
       .getQuestionByHash(questionHash, {
         page: answersPage,
-        limit: ANSWERS_PAGE_SIZE,
+        limit: answersLimit,
       })
       .then((response) => {
         if (!response?.question || !Array.isArray(response.answers)) {
@@ -168,7 +170,7 @@ function QuestionDetailsContent({ questionHash }) {
     return () => {
       isCurrentRequest = false;
     };
-  }, [isValidHash, questionHash, answersPage]);
+  }, [isValidHash, questionHash, answersPage, answersLimit]);
 
   useEffect(() => {
     if (!isValidHash) return undefined;
@@ -349,7 +351,7 @@ function QuestionDetailsContent({ questionHash }) {
           questionHash,
           {
             page: answersPage,
-            limit: ANSWERS_PAGE_SIZE,
+            limit: answersLimit,
           },
         );
         if (
@@ -499,7 +501,7 @@ function QuestionDetailsContent({ questionHash }) {
         questionHash,
         {
           page: answersPage,
-          limit: ANSWERS_PAGE_SIZE,
+          limit: answersLimit,
         },
       );
       const currentPage = Number(
@@ -860,7 +862,18 @@ function QuestionDetailsContent({ questionHash }) {
               currentPage={answersMeta?.currentPage || answersPage}
               totalPages={answersMeta?.totalPages || 0}
               totalItems={answersMeta?.totalItems || 0}
+              limit={answersLimit}
+              limitOptions={ALLOWED_ANSWER_PAGE_SIZES}
               onChange={setAnswersPage}
+              onLimitChange={(nextLimit) => {
+                const safeLimit = ALLOWED_ANSWER_PAGE_SIZES.includes(
+                  Number(nextLimit),
+                )
+                  ? Number(nextLimit)
+                  : DEFAULT_ANSWER_PAGE_SIZE;
+                setAnswersLimit(safeLimit);
+                setAnswersPage(1);
+              }}
             />
           </>
         )}

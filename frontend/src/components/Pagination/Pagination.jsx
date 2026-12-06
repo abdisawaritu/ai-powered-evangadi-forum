@@ -21,64 +21,96 @@ export default function Pagination({
   currentPage = 1,
   totalPages = 0,
   totalItems = 0,
+  limit = 10,
+  limitOptions = [10, 20, 50],
   isLoading = false,
   onChange,
+  onLimitChange,
 }) {
-  if (!totalPages || totalPages <= 1) return null;
+  const shouldShowPages = Boolean(totalPages && totalPages > 1);
+  const showLimitControl =
+    Array.isArray(limitOptions) && limitOptions.length > 0 && !!onLimitChange;
 
-  const pages = getPageItems(currentPage, totalPages);
+  if (!shouldShowPages && !showLimitControl) return null;
+
+  const pages = shouldShowPages ? getPageItems(currentPage, totalPages) : [];
+  const safeCurrentPage = Math.max(1, currentPage || 1);
+  const safeTotalPages = Math.max(1, totalPages || 1);
 
   return (
     <nav className={styles.pagination} aria-label="Pagination">
-      <p className={styles.summary}>
-        Page {currentPage} of {totalPages}
-        {totalItems > 0 ? ` · ${totalItems} total` : ""}
-      </p>
+      <div className={styles.leftGroup}>
+        <p className={styles.summary}>
+          Page {safeCurrentPage} of {safeTotalPages}
+          {totalItems > 0 ? ` · ${totalItems} total` : ""}
+        </p>
 
-      <div className={styles.controls}>
-        <button
-          type="button"
-          className={styles.button}
-          disabled={isLoading || currentPage <= 1}
-          onClick={() => onChange?.(currentPage - 1)}
-        >
-          Previous
-        </button>
-
-        {pages.map((item) => {
-          if (typeof item !== "number") {
-            return (
-              <span key={item} className={styles.ellipsis} aria-hidden>
-                …
-              </span>
-            );
-          }
-
-          return (
-            <button
-              key={item}
-              type="button"
-              className={`${styles.page} ${
-                item === currentPage ? styles.activePage : ""
-              }`}
+        {showLimitControl && (
+          <label className={styles.limitLabel}>
+            <span>Items per page:</span>
+            <select
+              value={String(limit)}
               disabled={isLoading}
-              aria-current={item === currentPage ? "page" : undefined}
-              onClick={() => onChange?.(item)}
+              onChange={(event) => onLimitChange?.(Number(event.target.value))}
+              aria-label="Items per page"
+              className={styles.limitSelect}
             >
-              {item}
-            </button>
-          );
-        })}
-
-        <button
-          type="button"
-          className={styles.button}
-          disabled={isLoading || currentPage >= totalPages}
-          onClick={() => onChange?.(currentPage + 1)}
-        >
-          Next
-        </button>
+              {limitOptions.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
+
+      {shouldShowPages && (
+        <div className={styles.controls}>
+          <button
+            type="button"
+            className={styles.button}
+            disabled={isLoading || safeCurrentPage <= 1}
+            onClick={() => onChange?.(safeCurrentPage - 1)}
+          >
+            Previous
+          </button>
+
+          {pages.map((item) => {
+            if (typeof item !== "number") {
+              return (
+                <span key={item} className={styles.ellipsis} aria-hidden>
+                  …
+                </span>
+              );
+            }
+
+            return (
+              <button
+                key={item}
+                type="button"
+                className={`${styles.page} ${
+                  item === safeCurrentPage ? styles.activePage : ""
+                }`}
+                disabled={isLoading}
+                aria-current={item === safeCurrentPage ? "page" : undefined}
+                onClick={() => onChange?.(item)}
+              >
+                {item}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            className={styles.button}
+            disabled={isLoading || safeCurrentPage >= safeTotalPages}
+            onClick={() => onChange?.(safeCurrentPage + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
     </nav>
   );
 }

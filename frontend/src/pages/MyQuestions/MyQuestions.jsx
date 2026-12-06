@@ -8,7 +8,8 @@ import { questionService } from "../../services/question/question.service.js";
 import pageStates from "../../styles/pageStates.module.css";
 import styles from "./MyQuestions.module.css";
 
-const QUESTION_PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 10;
+const ALLOWED_PAGE_SIZES = [10, 20, 50];
 
 function getErrorMessage(error) {
   return (
@@ -36,10 +37,12 @@ export default function MyQuestions() {
   const { user } = useAuth();
   const userKey = user?.id == null ? null : String(user.id);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(DEFAULT_PAGE_SIZE);
   const [requestState, setRequestState] = useState(null);
 
   useEffect(() => {
     setPage(1);
+    setLimit(DEFAULT_PAGE_SIZE);
   }, [userKey]);
 
   useEffect(() => {
@@ -48,7 +51,7 @@ export default function MyQuestions() {
     let isCurrentRequest = true;
 
     questionService
-      .getQuestions({ mine: true, page, limit: QUESTION_PAGE_SIZE })
+      .getQuestions({ mine: true, page, limit })
       .then((response) => {
         if (!Array.isArray(response?.data)) {
           throw new Error(
@@ -80,7 +83,7 @@ export default function MyQuestions() {
     return () => {
       isCurrentRequest = false;
     };
-  }, [page, userKey]);
+  }, [page, limit, userKey]);
 
   const currentResult = requestState?.userKey === userKey ? requestState : null;
   const isLoading = userKey !== null && currentResult === null;
@@ -196,8 +199,17 @@ export default function MyQuestions() {
             currentPage={paginationMeta?.currentPage || page}
             totalPages={paginationMeta?.totalPages || 0}
             totalItems={paginationMeta?.totalItems || 0}
+            limit={limit}
+            limitOptions={ALLOWED_PAGE_SIZES}
             isLoading={isLoading}
             onChange={setPage}
+            onLimitChange={(nextLimit) => {
+              const safeLimit = ALLOWED_PAGE_SIZES.includes(Number(nextLimit))
+                ? Number(nextLimit)
+                : DEFAULT_PAGE_SIZE;
+              setLimit(safeLimit);
+              setPage(1);
+            }}
           />
         </>
       )}
