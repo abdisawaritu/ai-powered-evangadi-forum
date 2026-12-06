@@ -14,6 +14,7 @@ import {
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BookOpen, Library, MessageSquare, PenSquare } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
+import Pagination from "../../components/Pagination/Pagination.jsx";
 import { questionService } from "../../services/question/question.service";
 import { isAuthoredByUser, timeAgo } from "../../lib/utils";
 import ui from "../../styles/pageStates.module.css";
@@ -101,6 +102,18 @@ function QuestionCard({ question, isMine }) {
 
 /** Quick-action links wait this long so the click pop is seen before the page changes. */
 const NAV_DELAY_MS = 320;
+const DEFAULT_PAGE_SIZE = 10;
+const ALLOWED_PAGE_SIZES = [10, 20, 50];
+
+function parsePage(value) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
+function parseLimit(value) {
+  const parsed = Number.parseInt(value, 10);
+  return ALLOWED_PAGE_SIZES.includes(parsed) ? parsed : DEFAULT_PAGE_SIZE;
+}
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -129,16 +142,20 @@ export default function Dashboard() {
       navigate(to);
     }, NAV_DELAY_MS);
   };
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const keyword = searchParams.get("q")?.trim() || "";
   const semantic = searchParams.get("semantic")?.trim() || "";
+  const page = parsePage(searchParams.get("page"));
+  const limit = parseLimit(searchParams.get("limit"));
   const isSearching = Boolean(keyword || semantic);
 
   // One result per request key; loading is derived (no setState in the effect body).
-  const requestKey = `${semantic ? "semantic" : "keyword"}:${semantic || keyword}`;
+  const requestKey = `${semantic ? "semantic" : "keyword"}:${semantic || keyword}:page=${page}:limit=${limit}`;
+  const activeFiltersRef = useRef(`${semantic}|${keyword}`);
   const [result, setResult] = useState({
     key: null,
     questions: [],
+    meta: null,
     error: "",
   });
   const isLoading = result.key !== requestKey;
@@ -146,26 +163,82 @@ export default function Dashboard() {
     () => (isLoading ? [] : result.questions),
     [isLoading, result.questions],
   );
+  const paginationMeta = isLoading ? null : result.meta;
   const error = isLoading ? "" : result.error;
+
+  const setPageParam = useCallback(
+    (nextPage) => {
+      const params = new URLSearchParams(searchParams);
+      if (nextPage <= 1) {
+        params.delete("page");
+      } else {
+        params.set("page", String(nextPage));
+      }
+      setSearchParams(params);
+    },
+    [searchParams, setSearchParams],
+  );
+
+  const setLimitParam = useCallback(
+    (nextLimit) => {
+      const safeLimit = ALLOWED_PAGE_SIZES.includes(Number(nextLimit))
+        ? Number(nextLimit)
+        : DEFAULT_PAGE_SIZE;
+      const params = new URLSearchParams(searchParams);
+      params.set("limit", String(safeLimit));
+      params.delete("page");
+      setSearchParams(params);
+    },
+    [searchParams, setSearchParams],
+  );
+
+  // Reset page when search filters change so every new filter starts from page 1.
+  useEffect(() => {
+    const activeFilters = `${semantic}|${keyword}`;
+    if (activeFiltersRef.current === activeFilters) return;
+    activeFiltersRef.current = activeFilters;
+    if (page !== 1) {
+      setPageParam(1);
+    }
+  }, [keyword, semantic, page, setPageParam]);
 
   // Refetch whenever the URL search changes; ignore stale responses.
   useEffect(() => {
     let cancelled = false;
 
     const request = semantic
-      ? questionService.searchQuestionsSemantic(semantic)
-      : questionService.getQuestions({ search: keyword });
+      ? questionService.searchQuestionsSemantic(semantic, {
+          page,
+          limit,
+        })
+      : questionService.getQuestions({
+          search: keyword,
+          page,
+          limit,
+        });
 
     request
-      .then((data) => {
-        if (!cancelled)
-          setResult({ key: requestKey, questions: data, error: "" });
+      .then((payload) => {
+        if (cancelled) return;
+
+        setResult({
+          key: requestKey,
+          questions: payload?.data || [],
+          meta: payload?.meta || null,
+          error: "",
+        });
+
+        const serverPage = payload?.meta?.currentPage;
+        if (Number.isInteger(serverPage) && serverPage !== page) {
+          setPageParam(serverPage);
+        }
       })
       .catch((err) => {
         if (!cancelled)
           setResult({
             key: requestKey,
             questions: [],
+            meta: null,
             // Semantic errors carry useful hints (e.g. minimum length); list errors stay generic.
             error: (semantic && err.message) || "Failed to load questions.",
           });
@@ -174,7 +247,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [keyword, semantic, requestKey]);
+  }, [keyword, semantic, page, limit, requestKey, setPageParam]);
 
   const stats = useMemo(
     () => ({
@@ -301,8 +374,7 @@ export default function Dashboard() {
             : !error && (
                 <div className={styles.snapshot}>
                   <p className={styles.hero__note}>
-                    Figures below describe the newest threads in this feed (up
-                    to 100 from the API).
+                    Figures below describe the current page of this feed.
                   </p>
                   <dl className={styles.stats} data-home-stats>
                     {statTiles.map(({ label, value }) => (
@@ -334,6 +406,16 @@ export default function Dashboard() {
           <span className={styles.feed__badge}>{feedBadge}</span>
         </header>
         {feedContent}
+        <Pagination
+          currentPage={paginationMeta?.currentPage || page}
+          totalPages={paginationMeta?.totalPages || 0}
+          totalItems={paginationMeta?.totalItems || 0}
+          limit={limit}
+          limitOptions={ALLOWED_PAGE_SIZES}
+          isLoading={isLoading}
+          onChange={setPageParam}
+          onLimitChange={setLimitParam}
+        />
       </section>
     </div>
   );

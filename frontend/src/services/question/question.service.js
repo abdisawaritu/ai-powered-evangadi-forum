@@ -81,11 +81,16 @@ async function generateQuestionDraftCoach({ title, content }) {
 /**
  * Fetches one question and its answers using the backend's question-hash route.
  * @param {string} questionHash
+ * @param {{ page?: number, limit?: number }} [options]
  */
-async function getQuestionByHash(questionHash) {
+async function getQuestionByHash(questionHash, { page, limit } = {}) {
   try {
+    const params = {};
+    if (page != null) params.page = page;
+    if (limit != null) params.limit = limit;
     const response = await apiClient.get(
       `/api/questions/${encodeURIComponent(questionHash)}`,
+      { params },
     );
     return response.data;
   } catch (error) {
@@ -134,16 +139,21 @@ async function assessAnswerFit(questionHash, answerText) {
 
 /**
  * Fetches questions (newest first), optionally filtered.
- * @param {{ search?: string, mine?: boolean }} [params]
- * @returns {Promise<Array>} Question list.
+ * @param {{ search?: string, mine?: boolean, page?: number, limit?: number }} [params]
+ * @returns {Promise<{ data: Array, meta: object }>} Paginated question list.
  */
-async function getQuestions({ search, mine } = {}) {
+async function getQuestions({ search, mine, page, limit } = {}) {
   try {
     const params = {};
     if (search?.trim()) params.search = search.trim();
     if (mine) params.mine = true;
+    if (page != null) params.page = page;
+    if (limit != null) params.limit = limit;
     const response = await apiClient.get("/api/questions", { params });
-    return response.data.data ?? [];
+    return {
+      data: response.data?.data ?? [],
+      meta: response.data?.meta ?? null,
+    };
   } catch (error) {
     throw handleQuestionError(error);
   }
@@ -152,16 +162,24 @@ async function getQuestions({ search, mine } = {}) {
 /**
  * AI semantic search (vector cosine similarity). Backend requires >= 5 chars.
  * @param {string} query
- * @param {{ k?: number, threshold?: number }} [options]
- * @returns {Promise<Array>} Questions ranked by `score`.
+ * @param {{ k?: number, threshold?: number, page?: number, limit?: number }} [options]
+ * @returns {Promise<{ data: Array, meta: object }>} Questions ranked by `score`.
  */
-async function searchQuestionsSemantic(query, { k, threshold } = {}) {
+async function searchQuestionsSemantic(
+  query,
+  { k, threshold, page, limit } = {},
+) {
   try {
     const params = { query: query.trim() };
     if (k != null) params.k = k;
     if (threshold != null) params.threshold = threshold;
+    if (page != null) params.page = page;
+    if (limit != null) params.limit = limit;
     const response = await apiClient.get("/api/questions/search", { params });
-    return response.data.data ?? [];
+    return {
+      data: response.data?.data ?? [],
+      meta: response.data?.meta ?? null,
+    };
   } catch (error) {
     throw handleQuestionError(error);
   }

@@ -16,6 +16,7 @@ import ReactMarkdown from "react-markdown";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { isAuthoredByUser } from "../../lib/utils";
+import Pagination from "../../components/Pagination/Pagination.jsx";
 import { answerService } from "../../services/answer/answer.service.js";
 import {
   ANSWER_FIT_TIMEOUT_MS,
@@ -27,6 +28,8 @@ import TranslatePost from "../../components/TranslatePost/TranslatePost.jsx";
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const ANSWER_MIN_LENGTH = 20;
+const DEFAULT_ANSWER_PAGE_SIZE = 10;
+const ALLOWED_ANSWER_PAGE_SIZES = [10, 20, 50];
 
 function getErrorMessage(error, fallback = "Unable to load question details.") {
   return (
@@ -94,6 +97,8 @@ function QuestionDetailsContent({ questionHash }) {
     hash: questionHash,
     status: "loading",
   });
+  const [answersPage, setAnswersPage] = useState(1);
+  const [answersLimit, setAnswersLimit] = useState(DEFAULT_ANSWER_PAGE_SIZE);
   const [similarState, setSimilarState] = useState({
     hash: questionHash,
     status: "loading",
@@ -124,7 +129,10 @@ function QuestionDetailsContent({ questionHash }) {
     let isCurrentRequest = true;
 
     questionService
-      .getQuestionByHash(questionHash)
+      .getQuestionByHash(questionHash, {
+        page: answersPage,
+        limit: answersLimit,
+      })
       .then((response) => {
         if (!response?.question || !Array.isArray(response.answers)) {
           throw new Error(
@@ -138,7 +146,12 @@ function QuestionDetailsContent({ questionHash }) {
             status: "success",
             question: response.question,
             answers: response.answers,
+            answersMeta: response.answersMeta || null,
           });
+          const currentPage = Number(
+            response?.answersMeta?.currentPage || answersPage,
+          );
+          if (currentPage !== answersPage) setAnswersPage(currentPage);
         }
       })
       .catch((error) => {
@@ -157,7 +170,7 @@ function QuestionDetailsContent({ questionHash }) {
     return () => {
       isCurrentRequest = false;
     };
-  }, [isValidHash, questionHash]);
+  }, [isValidHash, questionHash, answersPage, answersLimit]);
 
   useEffect(() => {
     if (!isValidHash) return undefined;
@@ -330,44 +343,32 @@ function QuestionDetailsContent({ questionHash }) {
       if (createdAnswer?.id == null || createdAnswer.content !== content) {
         throw new Error("The server returned an unexpected answer response.");
       }
-
-      setRequestState((currentState) => {
-        if (currentState.hash !== questionHash) return currentState;
-        const answerAlreadyPresent = currentState.answers.some(
-          (answer) => String(answer.id) === String(createdAnswer.id),
-        );
-        const answers = answerAlreadyPresent
-          ? currentState.answers
-          : [createdAnswer, ...currentState.answers];
-        const currentAnswerCount = Number(
-          currentState.question.answerCount ?? currentState.answers.length,
-        );
-
-        return {
-          ...currentState,
-          question: {
-            ...currentState.question,
-            answerCount: currentAnswerCount + (answerAlreadyPresent ? 0 : 1),
-          },
-          answers,
-        };
-      });
       setAnswerDraft("");
       setAnswerSuccess("Your answer was posted successfully.");
 
       try {
-        const refreshedResponse =
-          await questionService.getQuestionByHash(questionHash);
+        const refreshedResponse = await questionService.getQuestionByHash(
+          questionHash,
+          {
+            page: answersPage,
+            limit: answersLimit,
+          },
+        );
         if (
           refreshedResponse?.question &&
           Array.isArray(refreshedResponse.answers)
         ) {
+          const currentPage = Number(
+            refreshedResponse?.answersMeta?.currentPage || answersPage,
+          );
           setRequestState({
             hash: questionHash,
             status: "success",
             question: refreshedResponse.question,
             answers: refreshedResponse.answers,
+            answersMeta: refreshedResponse.answersMeta || null,
           });
+          if (currentPage !== answersPage) setAnswersPage(currentPage);
         }
       } catch {
         setAnswerSuccess(
@@ -495,10 +496,25 @@ function QuestionDetailsContent({ questionHash }) {
       return;
     try {
       await answerService.deleteAnswer(answerId);
-      setRequestState((current) => ({
-        ...current,
-        answers: current.answers.filter((answer) => answer.id !== answerId),
-      }));
+
+      const refreshedResponse = await questionService.getQuestionByHash(
+        questionHash,
+        {
+          page: answersPage,
+          limit: answersLimit,
+        },
+      );
+      const currentPage = Number(
+        refreshedResponse?.answersMeta?.currentPage || answersPage,
+      );
+      if (currentPage !== answersPage) setAnswersPage(currentPage);
+      setRequestState({
+        hash: questionHash,
+        status: "success",
+        question: refreshedResponse.question,
+        answers: refreshedResponse.answers,
+        answersMeta: refreshedResponse.answersMeta || null,
+      });
       setReportMessage("Answer deleted successfully.");
     } catch (error) {
       setReportMessage(getErrorMessage(error, "Unable to delete answer."));
@@ -546,7 +562,7 @@ function QuestionDetailsContent({ questionHash }) {
     );
   }
 
-  const { question, answers } = currentState;
+  const { question, answers, answersMeta } = currentState;
   const answerCount = Number(question.answerCount ?? answers.length);
   const authorName = getAuthorName(question.author) || "Community member";
   const isOwnQuestion = isAuthoredByUser({ author: question.author }, user);
@@ -751,96 +767,115 @@ function QuestionDetailsContent({ questionHash }) {
             </p>
           </div>
         ) : (
-          <div className={styles.questionDetails__answerList}>
-            {answers.map((answer) => (
-              <article
-                className={styles.questionDetails__answerCard}
-                key={answer.id}
-              >
-                <header className={styles.questionDetails__author}>
-                  <span
-                    className={`${styles.questionDetails__avatar} ${styles["questionDetails__avatar--answer"]}`}
-                    aria-hidden
-                  >
-                    {getInitials(answer.author) || "?"}
-                  </span>
-                  <span className={styles.questionDetails__authorInfo}>
-                    <span className={styles.questionDetails__authorName}>
-                      {getAuthorName(answer.author) || "Community member"}
+          <>
+            <div className={styles.questionDetails__answerList}>
+              {answers.map((answer) => (
+                <article
+                  className={styles.questionDetails__answerCard}
+                  key={answer.id}
+                >
+                  <header className={styles.questionDetails__author}>
+                    <span
+                      className={`${styles.questionDetails__avatar} ${styles["questionDetails__avatar--answer"]}`}
+                      aria-hidden
+                    >
+                      {getInitials(answer.author) || "?"}
                     </span>
-                    <span className={styles.questionDetails__date}>
-                      {formatDate(answer.createdAt)}
+                    <span className={styles.questionDetails__authorInfo}>
+                      <span className={styles.questionDetails__authorName}>
+                        {getAuthorName(answer.author) || "Community member"}
+                      </span>
+                      <span className={styles.questionDetails__date}>
+                        {formatDate(answer.createdAt)}
+                      </span>
                     </span>
-                  </span>
-                </header>
-                {editingAnswerId === answer.id ? (
-                  <textarea
-                    value={editAnswerContent}
-                    onChange={(event) =>
-                      setEditAnswerContent(event.target.value)
-                    }
-                    aria-label="Edit answer"
-                  />
-                ) : (
-                  <div className={styles.questionDetails__content}>
-                    <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
-                  </div>
-                )}
-                <TranslatePost text={answer.content} />
-                <footer className={styles.questionDetails__questionActions}>
-                  <button
-                    className={styles.questionDetails__secondaryButton}
-                    onClick={() => handleReport("answer", answer.id)}
-                    type="button"
-                  >
-                    <Flag size={15} aria-hidden />
-                    Report
-                  </button>
-                  {isAuthoredByUser({ author: answer.author }, user) &&
-                    editingAnswerId === answer.id && (
-                      <>
-                        <button
-                          type="button"
-                          className={styles.questionDetails__secondaryButton}
-                          onClick={() => saveAnswerEdit(answer.id)}
-                        >
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.questionDetails__secondaryButton}
-                          onClick={() => setEditingAnswerId(null)}
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    )}
-                  {isAuthoredByUser({ author: answer.author }, user) &&
-                    editingAnswerId !== answer.id && (
-                      <>
-                        <button
-                          type="button"
-                          className={styles.questionDetails__secondaryButton}
-                          onClick={() => {
-                            setEditingAnswerId(answer.id);
-                            setEditAnswerContent(answer.content);
-                          }}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className={styles.questionDetails__secondaryButton}
-                          onClick={() => deleteOwnAnswer(answer.id)}
-                        >
-                          Delete
-                        </button>
-                      </>
-                    )}
-                </footer>
-              </article>
-            ))}
-          </div>
+                  </header>
+                  {editingAnswerId === answer.id ? (
+                    <textarea
+                      value={editAnswerContent}
+                      onChange={(event) =>
+                        setEditAnswerContent(event.target.value)
+                      }
+                      aria-label="Edit answer"
+                    />
+                  ) : (
+                    <div className={styles.questionDetails__content}>
+                      <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
+                    </div>
+                  )}
+                  <TranslatePost text={answer.content} />
+                  <footer className={styles.questionDetails__questionActions}>
+                    <button
+                      className={styles.questionDetails__secondaryButton}
+                      onClick={() => handleReport("answer", answer.id)}
+                      type="button"
+                    >
+                      <Flag size={15} aria-hidden />
+                      Report
+                    </button>
+                    {isAuthoredByUser({ author: answer.author }, user) &&
+                      editingAnswerId === answer.id && (
+                        <>
+                          <button
+                            type="button"
+                            className={styles.questionDetails__secondaryButton}
+                            onClick={() => saveAnswerEdit(answer.id)}
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.questionDetails__secondaryButton}
+                            onClick={() => setEditingAnswerId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      )}
+                    {isAuthoredByUser({ author: answer.author }, user) &&
+                      editingAnswerId !== answer.id && (
+                        <>
+                          <button
+                            type="button"
+                            className={styles.questionDetails__secondaryButton}
+                            onClick={() => {
+                              setEditingAnswerId(answer.id);
+                              setEditAnswerContent(answer.content);
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.questionDetails__secondaryButton}
+                            onClick={() => deleteOwnAnswer(answer.id)}
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
+                  </footer>
+                </article>
+              ))}
+            </div>
+            <Pagination
+              currentPage={answersMeta?.currentPage || answersPage}
+              totalPages={answersMeta?.totalPages || 0}
+              totalItems={answersMeta?.totalItems || 0}
+              limit={answersLimit}
+              limitOptions={ALLOWED_ANSWER_PAGE_SIZES}
+              onChange={setAnswersPage}
+              onLimitChange={(nextLimit) => {
+                const safeLimit = ALLOWED_ANSWER_PAGE_SIZES.includes(
+                  Number(nextLimit),
+                )
+                  ? Number(nextLimit)
+                  : DEFAULT_ANSWER_PAGE_SIZE;
+                setAnswersLimit(safeLimit);
+                setAnswersPage(1);
+              }}
+            />
+          </>
         )}
       </section>
 

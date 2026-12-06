@@ -23,6 +23,41 @@ export {
   parseStoredEmbedding,
 };
 
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 10;
+const ALLOWED_LIMITS = new Set([10, 20, 50]);
+
+const normalizePagination = ({ page, limit }) => {
+  const parsedPage = Number.parseInt(page, 10);
+  const parsedLimit = Number.parseInt(limit, 10);
+
+  return {
+    page:
+      Number.isInteger(parsedPage) && parsedPage > 0
+        ? parsedPage
+        : DEFAULT_PAGE,
+    limit:
+      Number.isInteger(parsedLimit) && ALLOWED_LIMITS.has(parsedLimit)
+        ? parsedLimit
+        : DEFAULT_LIMIT,
+  };
+};
+
+const buildPaginationMeta = ({ page, limit, totalItems }) => {
+  const totalPages = totalItems > 0 ? Math.ceil(totalItems / limit) : 0;
+  const currentPage =
+    totalPages > 0 ? Math.min(Math.max(page, 1), totalPages) : DEFAULT_PAGE;
+
+  return {
+    currentPage,
+    limit,
+    totalItems,
+    totalPages,
+    hasNextPage: currentPage < totalPages,
+    hasPreviousPage: currentPage > 1,
+  };
+};
+
 /**
  * Creates a new question and automatically generates its vector embedding.
  */
@@ -116,7 +151,14 @@ export const createQuestionWithVectorService = async (
 /**
  * Lists questions with optional keyword search and 'mine' filter.
  */
-export const getQuestionsService = async ({ search, mine, userId }) => {
+export const getQuestionsService = async ({
+  search,
+  mine,
+  userId,
+  page,
+  limit,
+}) => {
+  const pagination = normalizePagination({ page, limit });
   let whereClauses = ["q.moderation_status = 'visible'", "q.is_deleted = 0"];
   let params = [];
 
@@ -135,6 +177,21 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
   const whereSql =
     whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
+  const countSql = `
+    SELECT COUNT(*) AS total
+    FROM questions q
+    ${whereSql}
+  `;
+
+  const countRows = await safeExecute(countSql, params);
+  const totalItems = Number(countRows?.[0]?.total || 0);
+  const meta = buildPaginationMeta({
+    page: pagination.page,
+    limit: pagination.limit,
+    totalItems,
+  });
+  const offset = (meta.currentPage - 1) * meta.limit;
+
   const sql = `
     SELECT 
       q.question_id AS id,
@@ -152,11 +209,11 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
     LEFT JOIN answers a ON q.question_id = a.question_id AND a.moderation_status = 'visible' AND a.is_deleted = 0
     ${whereSql}
     GROUP BY q.question_id
-    ORDER BY q.created_at DESC
-    LIMIT 100
+    ORDER BY q.created_at DESC, q.question_id DESC
+    LIMIT ? OFFSET ?
   `;
 
-  const rows = await safeExecute(sql, params);
+  const rows = await safeExecute(sql, [...params, meta.limit, offset]);
 
   const data = rows.map((r) => ({
     id: r.id,
@@ -176,8 +233,7 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
   return {
     data,
     meta: {
-      limit: 100,
-      total: data.length,
+      ...meta,
       sortBy: "newest",
       sortOrder: "desc",
     },
@@ -187,7 +243,11 @@ export const getQuestionsService = async ({ search, mine, userId }) => {
 /**
  * Fetches single question by questionHash along with all its answers.
  */
-export const getSingleQuestionService = async (questionHash) => {
+export const getSingleQuestionService = async (
+  questionHash,
+  { page, limit } = {},
+) => {
+  const pagination = normalizePagination({ page, limit });
   const questionSql = `
     SELECT 
       q.question_id AS id,
@@ -212,6 +272,20 @@ export const getSingleQuestionService = async (questionHash) => {
 
   const q = questionRows[0];
 
+  const answersCountSql = `
+    SELECT COUNT(*) AS total
+    FROM answers a
+    WHERE a.question_id = ? AND a.moderation_status = 'visible' AND a.is_deleted = 0
+  `;
+  const countRows = await safeExecute(answersCountSql, [q.id]);
+  const totalItems = Number(countRows?.[0]?.total || 0);
+  const answersMeta = buildPaginationMeta({
+    page: pagination.page,
+    limit: pagination.limit,
+    totalItems,
+  });
+  const offset = (answersMeta.currentPage - 1) * answersMeta.limit;
+
   const answersSql = `
     SELECT 
       a.answer_id AS id,
@@ -224,10 +298,15 @@ export const getSingleQuestionService = async (questionHash) => {
     FROM answers a
     JOIN users u ON a.user_id = u.user_id
     WHERE a.question_id = ? AND a.moderation_status = 'visible' AND a.is_deleted = 0
-    ORDER BY a.created_at ASC
+    ORDER BY a.created_at ASC, a.answer_id ASC
+    LIMIT ? OFFSET ?
   `;
 
-  const answerRows = await safeExecute(answersSql, [q.id]);
+  const answerRows = await safeExecute(answersSql, [
+    q.id,
+    answersMeta.limit,
+    offset,
+  ]);
 
   const answers = answerRows.map((a) => ({
     id: a.id,
@@ -247,7 +326,7 @@ export const getSingleQuestionService = async (questionHash) => {
       questionHash: q.questionHash,
       title: q.title,
       content: q.content,
-      answerCount: answers.length,
+      answerCount: totalItems,
       createdAt: q.createdAt,
       updatedAt: q.updatedAt,
       author: {
@@ -258,8 +337,9 @@ export const getSingleQuestionService = async (questionHash) => {
     },
     answers,
     answersMeta: {
-      limit: 100,
-      total: answers.length,
+      ...answersMeta,
+      sortBy: "oldest",
+      sortOrder: "asc",
     },
   };
 };
@@ -271,8 +351,11 @@ export const searchQuestionsSemanticService = async ({
   query,
   k,
   threshold,
+  page,
+  limit,
 }) => {
   const options = normalizeVectorSearchOptions({ k, threshold });
+  const pagination = normalizePagination({ page, limit });
   const queryText = query
     .normalize("NFKC")
     .replace(/\s+/g, " ")
@@ -315,12 +398,20 @@ export const searchQuestionsSemanticService = async ({
 
   scored.sort((a, b) => b.score - a.score);
   const topHits = scored.slice(0, options.k);
+  const meta = buildPaginationMeta({
+    page: pagination.page,
+    limit: pagination.limit,
+    totalItems: topHits.length,
+  });
+  const offset = (meta.currentPage - 1) * meta.limit;
+  const pageHits = topHits.slice(offset, offset + meta.limit);
 
-  if (topHits.length === 0) {
+  if (pageHits.length === 0) {
     return {
       data: [],
       meta: {
-        total: 0,
+        ...meta,
+        total: topHits.length,
         ...options,
         query,
         questionHash: null,
@@ -328,7 +419,7 @@ export const searchQuestionsSemanticService = async ({
     };
   }
 
-  const questionIds = topHits.map((h) => h.questionId);
+  const questionIds = pageHits.map((h) => h.questionId);
   const placeholders = questionIds.map(() => "?").join(",");
 
   const detailsSql = `
@@ -357,7 +448,7 @@ export const searchQuestionsSemanticService = async ({
   }
 
   const data = [];
-  for (const hit of topHits) {
+  for (const hit of pageHits) {
     const r = detailsMap.get(hit.questionId);
     if (r) {
       data.push({
@@ -381,7 +472,8 @@ export const searchQuestionsSemanticService = async ({
   return {
     data,
     meta: {
-      total: data.length,
+      ...meta,
+      total: topHits.length,
       ...options,
       query,
       questionHash: null,

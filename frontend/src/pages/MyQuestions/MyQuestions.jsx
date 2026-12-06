@@ -2,10 +2,14 @@ import { useEffect, useState } from "react";
 import { MessageSquare, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
-import { isAuthoredByUser, timeAgo } from "../../lib/utils";
+import { timeAgo } from "../../lib/utils";
+import Pagination from "../../components/Pagination/Pagination.jsx";
 import { questionService } from "../../services/question/question.service.js";
 import pageStates from "../../styles/pageStates.module.css";
 import styles from "./MyQuestions.module.css";
+
+const DEFAULT_PAGE_SIZE = 10;
+const ALLOWED_PAGE_SIZES = [10, 20, 50];
 
 function getErrorMessage(error) {
   return (
@@ -32,7 +36,14 @@ function getExcerpt(content) {
 export default function MyQuestions() {
   const { user } = useAuth();
   const userKey = user?.id == null ? null : String(user.id);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(DEFAULT_PAGE_SIZE);
   const [requestState, setRequestState] = useState(null);
+
+  useEffect(() => {
+    setPage(1);
+    setLimit(DEFAULT_PAGE_SIZE);
+  }, [userKey]);
 
   useEffect(() => {
     if (userKey === null) return undefined;
@@ -40,20 +51,23 @@ export default function MyQuestions() {
     let isCurrentRequest = true;
 
     questionService
-      .getQuestions({ mine: true })
-      .then((questions) => {
-        if (!Array.isArray(questions)) {
-          throw new Error("The server returned an unexpected question list.");
+      .getQuestions({ mine: true, page, limit })
+      .then((response) => {
+        if (!Array.isArray(response?.data)) {
+          throw new Error(
+            "The server returned an unexpected question response.",
+          );
         }
 
         if (isCurrentRequest) {
+          const currentPage = Number(response?.meta?.currentPage || page);
           setRequestState({
             userKey,
             status: "success",
-            questions: questions.filter((question) =>
-              isAuthoredByUser(question, user),
-            ),
+            data: response.data,
+            meta: response?.meta || null,
           });
+          if (currentPage !== page) setPage(currentPage);
         }
       })
       .catch((error) => {
@@ -69,10 +83,9 @@ export default function MyQuestions() {
     return () => {
       isCurrentRequest = false;
     };
-  }, [user, userKey]);
+  }, [page, limit, userKey]);
 
-  const currentResult =
-    requestState?.userKey === userKey ? requestState : null;
+  const currentResult = requestState?.userKey === userKey ? requestState : null;
   const isLoading = userKey !== null && currentResult === null;
   const errorMessage =
     userKey === null
@@ -81,7 +94,9 @@ export default function MyQuestions() {
         ? currentResult.message
         : null;
   const questions =
-    currentResult?.status === "success" ? currentResult.questions : [];
+    currentResult?.status === "success" ? currentResult.data : [];
+  const paginationMeta =
+    currentResult?.status === "success" ? currentResult.meta : null;
 
   return (
     <div className={styles.myQuestions}>
@@ -99,10 +114,7 @@ export default function MyQuestions() {
             follow-ups. Rows use the same left accent as your threads on Home.
           </p>
         </div>
-        <Link
-          className={styles.myQuestions__newQuestion}
-          to="/questions/ask"
-        >
+        <Link className={styles.myQuestions__newQuestion} to="/questions/ask">
           <Plus size={18} aria-hidden />
           New question
         </Link>
@@ -133,58 +145,73 @@ export default function MyQuestions() {
             You have not asked any questions yet. Start a thread for the
             community.
           </div>
-          <Link
-            className={styles.myQuestions__emptyAction}
-            to="/questions/ask"
-          >
+          <Link className={styles.myQuestions__emptyAction} to="/questions/ask">
             <Plus size={16} aria-hidden />
             Ask your first question
           </Link>
         </section>
       ) : (
-        <ul className={styles.myQuestions__list}>
-          {questions.map((question) => {
-            const answerCount = Number(question.answerCount || 0);
-            const excerpt = getExcerpt(question.content);
-            const postedTime = timeAgo(question.createdAt);
+        <>
+          <ul className={styles.myQuestions__list}>
+            {questions.map((question) => {
+              const answerCount = Number(question.answerCount || 0);
+              const excerpt = getExcerpt(question.content);
+              const postedTime = timeAgo(question.createdAt);
 
-            return (
-              <li key={question.id || question.questionHash}>
-                <Link
-                  className={styles.myQuestions__question}
-                  to={`/question/${encodeURIComponent(question.questionHash)}`}
-                >
-                  <span className={styles.myQuestions__avatar} aria-hidden>
-                    {getInitials(question.author) || "?"}
-                  </span>
-                  <span className={styles.myQuestions__questionBody}>
-                    <span className={styles.myQuestions__questionHeading}>
-                      <span className={styles.myQuestions__questionTitle}>
-                        {question.title}
+              return (
+                <li key={question.id || question.questionHash}>
+                  <Link
+                    className={styles.myQuestions__question}
+                    to={`/question/${encodeURIComponent(question.questionHash)}`}
+                  >
+                    <span className={styles.myQuestions__avatar} aria-hidden>
+                      {getInitials(question.author) || "?"}
+                    </span>
+                    <span className={styles.myQuestions__questionBody}>
+                      <span className={styles.myQuestions__questionHeading}>
+                        <span className={styles.myQuestions__questionTitle}>
+                          {question.title}
+                        </span>
+                        <span className={styles.myQuestions__yoursBadge}>
+                          Yours
+                        </span>
                       </span>
-                      <span className={styles.myQuestions__yoursBadge}>
-                        Yours
+                      {excerpt && (
+                        <span className={styles.myQuestions__excerpt}>
+                          {excerpt}
+                        </span>
+                      )}
+                      <span className={styles.myQuestions__meta}>
+                        <span className={styles.myQuestions__answerCount}>
+                          <MessageSquare size={13} aria-hidden />
+                          {answerCount}{" "}
+                          {answerCount === 1 ? "reply" : "replies"}
+                        </span>
+                        {postedTime && <span>{postedTime} by You</span>}
                       </span>
                     </span>
-                    {excerpt && (
-                      <span className={styles.myQuestions__excerpt}>
-                        {excerpt}
-                      </span>
-                    )}
-                    <span className={styles.myQuestions__meta}>
-                      <span className={styles.myQuestions__answerCount}>
-                        <MessageSquare size={13} aria-hidden />
-                        {answerCount}{" "}
-                        {answerCount === 1 ? "reply" : "replies"}
-                      </span>
-                      {postedTime && <span>{postedTime} by You</span>}
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          <Pagination
+            currentPage={paginationMeta?.currentPage || page}
+            totalPages={paginationMeta?.totalPages || 0}
+            totalItems={paginationMeta?.totalItems || 0}
+            limit={limit}
+            limitOptions={ALLOWED_PAGE_SIZES}
+            isLoading={isLoading}
+            onChange={setPage}
+            onLimitChange={(nextLimit) => {
+              const safeLimit = ALLOWED_PAGE_SIZES.includes(Number(nextLimit))
+                ? Number(nextLimit)
+                : DEFAULT_PAGE_SIZE;
+              setLimit(safeLimit);
+              setPage(1);
+            }}
+          />
+        </>
       )}
     </div>
   );
