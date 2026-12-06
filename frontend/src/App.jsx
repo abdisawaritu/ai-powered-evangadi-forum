@@ -76,6 +76,10 @@ function App() {
                 </RoleProtectedRoute>
               }
             />
+            <Route
+              path="/chat"
+              element={<Navigate to="/dashboard" replace />}
+            />
           </Route>
 
           {/* Catch-all redirect */}
