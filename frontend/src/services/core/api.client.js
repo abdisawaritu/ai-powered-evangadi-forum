@@ -1,7 +1,16 @@
 import axios from "axios";
 
+const PUBLIC_AUTH_ENDPOINTS = new Set([
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/verify-email",
+  "/api/auth/resend-verification",
+  "/api/auth/forgot-password",
+  "/api/auth/reset-password",
+]);
+
 const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || "http://localhost:3777",
+  baseURL: import.meta.env?.VITE_API_BASE_URL || "http://localhost:3777",
   timeout: 10000,
   headers: { "Content-Type": "application/json" },
 });
@@ -18,8 +27,8 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     const url = error.config?.url;
-    const isAuthEndpoint =
-      url === "/api/auth/login" || url === "/api/auth/register";
+    // These are public: a failure there is an answer for the form, not a lost session.
+    const isAuthEndpoint = PUBLIC_AUTH_ENDPOINTS.has(url);
 
     if (error.response?.status === 401 && !isAuthEndpoint) {
       localStorage.removeItem("token");

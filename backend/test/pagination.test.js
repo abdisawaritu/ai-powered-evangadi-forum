@@ -173,8 +173,17 @@ const fakeExecute = async (rawSql, params = []) => {
   const sql = rawSql.replace(/\s+/g, " ").trim();
   queries.push({ sql, params });
 
-  if (sql.startsWith("SELECT account_status, suspended_until FROM users")) {
-    return [[{ account_status: "active", suspended_until: null }]];
+  if (sql.startsWith("SELECT account_status, suspended_until, email_verified_at, token_version FROM users")) {
+    return [
+      [
+        {
+          account_status: "active",
+          suspended_until: null,
+          email_verified_at: new Date(0),
+          token_version: 0,
+        },
+      ],
+    ];
   }
   if (sql.startsWith("SELECT role, account_status FROM users")) {
     return [[{ role, account_status: "active" }]];

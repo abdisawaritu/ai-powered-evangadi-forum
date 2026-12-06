@@ -16,7 +16,9 @@ export const errorHandler = (err, req, res, next) => {
   }
 
   if (err instanceof CustomAPIError && err.statusCode) {
-    return res.status(err.statusCode).json({ msg: err.message });
+    return res
+      .status(err.statusCode)
+      .json(err.code ? { msg: err.message, code: err.code } : { msg: err.message });
   }
 
   const clientStatus = err?.statusCode ?? err?.status;

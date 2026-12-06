@@ -56,6 +56,8 @@ const account = (id, role) => ({
   role,
   account_status: "active",
   suspended_until: null,
+  email_verified_at: new Date(0),
+  token_version: 0,
 });
 
 const userReport = (targetId) => ({
@@ -85,7 +87,7 @@ const fakeExecute = async (rawSql, params = []) => {
 
   if (
     sql.startsWith("SELECT user_id FROM users WHERE user_id = ?") ||
-    sql.startsWith("SELECT account_status, suspended_until FROM users") ||
+    sql.startsWith("SELECT account_status, suspended_until, email_verified_at, token_version FROM users") ||
     sql.startsWith("SELECT role, account_status FROM users") ||
     sql.startsWith("SELECT user_id, role, account_status FROM users") ||
     sql.startsWith("SELECT user_id, first_name, last_name, email, role")

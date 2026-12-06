@@ -31,9 +31,20 @@ export const createChatMemoryDb = ({ users = [1, 2] } = {}) => {
     const failure = failures.findIndex((f) => sql.includes(f.match));
     if (failure !== -1) throw failures.splice(failure, 1)[0].error;
 
-    if (sql.startsWith("SELECT account_status, suspended_until FROM users")) {
+    if (sql.startsWith("SELECT account_status, suspended_until, email_verified_at, token_version FROM users")) {
       const status = state.accounts.get(p[0]);
-      return [status ? [{ account_status: status, suspended_until: null }] : []];
+      return [
+        status
+          ? [
+              {
+                account_status: status,
+                suspended_until: null,
+                email_verified_at: new Date(0),
+                token_version: 0,
+              },
+            ]
+          : [],
+      ];
     }
 
     if (sql.startsWith("SELECT session_id FROM chat_sessions WHERE session_id = ?")) {

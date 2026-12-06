@@ -30,8 +30,9 @@ export function AuthProvider({ children }) {
   async function register(userData) {
     setLoading(true);
     try {
-      const { user: registeredUser } = await authService.register(userData);
-      return { success: true, user: registeredUser };
+      const { user: registeredUser, verificationEmailSent } =
+        await authService.register(userData);
+      return { success: true, user: registeredUser, verificationEmailSent };
     } finally {
       setLoading(false);
     }
@@ -41,6 +42,13 @@ export function AuthProvider({ children }) {
     authService.logout();
     setUser(null);
     navigate("/auth");
+  }
+
+  // Forgets the signed-in user without leaving the page. Used after a password
+  // reset, which ends every session the account had (the saved one included).
+  function clearSession() {
+    authService.logout();
+    setUser(null);
   }
 
   useEffect(() => {
@@ -67,6 +75,7 @@ export function AuthProvider({ children }) {
         login,
         register,
         logout,
+        clearSession,
       }}
     >
       {children}
