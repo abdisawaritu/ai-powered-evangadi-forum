@@ -1,6 +1,41 @@
 import { safeExecute } from "../../../../db/config.js";
 import { BadRequestError, NotFoundError } from "../../../utils/errors/index.js";
 
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 50;
+
+const normalizePagination = ({ page, limit }) => {
+  const parsedPage = Number.parseInt(page, 10);
+  const parsedLimit = Number.parseInt(limit, 10);
+
+  return {
+    page:
+      Number.isInteger(parsedPage) && parsedPage > 0
+        ? parsedPage
+        : DEFAULT_PAGE,
+    limit:
+      Number.isInteger(parsedLimit) && parsedLimit > 0
+        ? Math.min(parsedLimit, MAX_LIMIT)
+        : DEFAULT_LIMIT,
+  };
+};
+
+const buildPaginationMeta = ({ page, limit, totalItems }) => {
+  const totalPages = totalItems > 0 ? Math.ceil(totalItems / limit) : 0;
+  const currentPage =
+    totalPages > 0 ? Math.min(Math.max(page, 1), totalPages) : DEFAULT_PAGE;
+
+  return {
+    currentPage,
+    limit,
+    totalItems,
+    totalPages,
+    hasNextPage: currentPage < totalPages,
+    hasPreviousPage: currentPage > 1,
+  };
+};
+
 const mapAnswer = (row) => ({
   id: row.id,
   questionId: row.questionId,
@@ -106,9 +141,29 @@ export const deleteAnswerService = async (answerId, userID) => {
  * @param {number|string} questionId - The ID of the question whose answers are being fetched.
  */
 
-export const getAnswersService = async ({ questionId, sortBy }) => {
+export const getAnswersService = async ({
+  questionId,
+  sortBy,
+  page,
+  limit,
+}) => {
+  const pagination = normalizePagination({ page, limit });
   // 1. Verify that the question exists first
   await getQuestionOwner(questionId);
+
+  const countRows = await safeExecute(
+    `SELECT COUNT(*) AS total
+     FROM answers a
+     WHERE a.question_id = ? AND a.moderation_status = 'visible' AND a.is_deleted = 0`,
+    [questionId],
+  );
+  const totalItems = Number(countRows?.[0]?.total || 0);
+  const meta = buildPaginationMeta({
+    page: pagination.page,
+    limit: pagination.limit,
+    totalItems,
+  });
+  const offset = (meta.currentPage - 1) * meta.limit;
 
   // 2. Fetch all answers for this question
   const sql = `
@@ -124,11 +179,21 @@ export const getAnswersService = async ({ questionId, sortBy }) => {
     FROM answers a
     JOIN users u ON u.user_id = a.user_id
     WHERE a.question_id = ? AND a.moderation_status = 'visible' AND a.is_deleted = 0
-    ORDER BY ${getAnswersSortSql(sortBy)}
+    ORDER BY ${getAnswersSortSql(sortBy)}, a.answer_id ${
+      sortBy === "oldest" ? "ASC" : "DESC"
+    }
+    LIMIT ? OFFSET ?
   `;
-  const rows = await safeExecute(sql, [questionId]);
+  const rows = await safeExecute(sql, [questionId, meta.limit, offset]);
 
-  return rows.map(mapAnswer);
+  return {
+    data: rows.map(mapAnswer),
+    meta: {
+      ...meta,
+      sortBy: sortBy === "oldest" ? "oldest" : "newest",
+      sortOrder: sortBy === "oldest" ? "asc" : "desc",
+    },
+  };
 };
 
 // the next function looks up the answer using its answerID...

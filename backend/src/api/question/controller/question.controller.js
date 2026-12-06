@@ -36,13 +36,15 @@ export const createQuestionController = async (req, res, next) => {
 
 export const getQuestionsController = async (req, res, next) => {
   try {
-    const { search, mine } = req.query;
+    const { search, mine, page, limit } = req.query;
     const userId = req.user?.id;
 
     const { data, meta } = await getQuestionsService({
       search,
       mine,
       userId,
+      page,
+      limit,
     });
 
     res.status(StatusCodes.OK).json({
@@ -59,7 +61,11 @@ export const getQuestionsController = async (req, res, next) => {
 export const getSingleQuestionController = async (req, res, next) => {
   try {
     const { questionHash } = req.params;
-    const result = await getSingleQuestionService(questionHash);
+    const { page, limit } = req.query;
+    const result = await getSingleQuestionService(questionHash, {
+      page,
+      limit,
+    });
 
     res.status(StatusCodes.OK).json({
       success: true,
@@ -75,11 +81,13 @@ export const getSingleQuestionController = async (req, res, next) => {
 
 export const searchQuestionsSemanticController = async (req, res, next) => {
   try {
-    const { query, k, threshold } = req.query;
+    const { query, k, threshold, page, limit } = req.query;
     const result = await searchQuestionsSemanticService({
       query,
       k,
       threshold,
+      page,
+      limit,
     });
 
     res.status(StatusCodes.OK).json({
