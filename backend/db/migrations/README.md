@@ -76,3 +76,12 @@ backend/db/migrations/006_chatbot.sql
 ```
 
 This creates `chat_sessions` and `chat_messages` with user ownership and cascading deletion.
+Without it every chatbot request fails (the tables do not exist). Apply it with the `mysql` client
+against the database named in `backend/.env` (it is safe to run again and changes no existing rows),
+and take a backup first:
+
+```bash
+mysql -u <user> -p <database> < backend/db/migrations/006_chatbot.sql
+```
+
+Conversations are kept until the user deletes them; deleting a user deletes their conversations.

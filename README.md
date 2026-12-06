@@ -55,6 +55,9 @@ that are difficult to associate with the original discussion.
 - **AI Answer Fit:** Request an AI assessment of how well an answer draft
   addresses its question. The assessment is guidance, not grading. Provider
   errors leave the draft available for normal submission.
+- **Floating AI chatbot:** A programming assistant, available from a button on
+  every signed-in page, with saved conversations per user (see
+  [Floating AI chatbot](#floating-ai-chatbot)).
 - **Responsive interface:** The frontend uses CSS Modules and shared design
   tokens. Reference designs are under `frontend/ui-designs/`.
 
@@ -141,6 +144,7 @@ AI-powered-Evangadi-Forum-I/
 | `/questions/ask` | Protected | Question creation and Draft Coach |
 | `/question/:questionHash` | Protected | Question, answers, similar questions, Answer Fit |
 | `/rag-documents` | Protected | Placeholder page; document/RAG workflows are not implemented |
+| `/chat` | Protected | Redirects to `/dashboard`. The assistant is the floating widget on every page; the route only keeps old links working. |
 
 ## Implemented Milestones
 
@@ -190,6 +194,11 @@ user in.
 | `POST /api/questions/draft-coach` | JWT | Generate question-draft suggestions with `{ "title", "content" }`; the question length rules apply. Returns `data.tips` (3–5 suggestions). |
 | `POST /api/questions/:questionHash/answer-fit` | JWT | Assess an answer draft with `{ "answerText" }`; text must be at least 20 characters. Returns `data.level` (`strong`, `partial`, or `weak`) and `data.note`. |
 | `POST /api/answers` | JWT | Create an answer with `{ "questionId", "content" }`; ID must be positive and content at least 20 characters. Returns `201` with the saved answer in `data`. A user cannot answer their own question. |
+| `POST /api/chat` | JWT | Ask the assistant `{ "message" (1–2000 characters), "sessionId" (optional, a positive integer) }`. Without `sessionId` a new conversation is created. Returns `data.sessionId` (a number), `data.reply` and `data.model`. Limited per user (see below). |
+| `GET /api/chat/sessions` | JWT | The user's conversations, newest first (latest 50). `includeArchived=true` also lists archived ones. |
+| `GET /api/chat/sessions/:sessionId/messages` | JWT | The newest 500 messages of a conversation, oldest first. |
+| `PATCH /api/chat/sessions/:sessionId` | JWT | Rename (`title`, 1–255 characters, kept on one line) and/or archive (`isArchived`). API only: the widget has no screen for it yet. |
+| `DELETE /api/chat/sessions/:sessionId` | JWT | Permanently delete a conversation and its messages. |
 | `GET /health` | JWT | Returns a status and timestamp. This health route is authenticated in the current backend. |
 
 ### Pagination
@@ -211,6 +220,46 @@ Typical status codes include `201` for creation, `400` for validation or
 business-rule errors, `401` for invalid/missing authentication, `404` for a
 missing question, `500` for unhandled server errors, and `503` when a required
 AI service is unavailable. API errors use a JSON object with a `msg` field.
+
+### Floating AI chatbot
+
+The widget (`frontend/src/pages/Chat/`) talks to the `/api/chat` routes above.
+Every route needs a signed-in user, and a user can only read, continue, rename
+or delete their own conversations (another user's id answers `404`).
+
+- **Failed answers leave nothing behind.** The server asks Gemini first and
+  saves the conversation, the user's message and the reply in one transaction
+  only if an answer came back. A failed request (`503`: quota, timeout, empty or
+  blocked answer, outage) creates no conversation and no message, so a failed
+  message is never sent to Gemini as context later. The widget puts the text
+  back in the message box and offers **Retry**.
+- **Rate limit.** `POST /api/chat` only: `CHAT_RATE_LIMIT_MAX` messages (default
+  20) per user in `CHAT_RATE_LIMIT_WINDOW_MS` (default 10 minutes). Over the
+  limit the answer is `429` with a `Retry-After` header and a readable wait time.
+  Failed Gemini calls count too, rejected (invalid) requests do not. The count
+  is kept in the server's memory: it resets on restart, and with several server
+  processes each one counts on its own.
+- **What is sent to Gemini.** Only the text of the current conversation (the
+  last 12 saved messages plus the new one) and fixed instructions. The user's
+  name and other account details are not sent. The API key stays on the server
+  and is never logged or returned. Gemini is a third-party service, so users
+  should not type secrets into the chat.
+- **Retention.** Conversations are kept until the user deletes them (the
+  bin icon) or the account is deleted (database cascade). There is no automatic
+  expiry.
+- **Model.** `GEMINI_CHAT_MODEL` selects the chatbot's model; when empty it
+  falls back to `GEMINI_TEXT_MODEL`, which Draft Coach, Answer Fit and
+  translation also use. The server gives up on Gemini after `CHAT_AI_TIMEOUT_MS`
+  (default 45 s), before the browser's 60 s timeout.
+- **Widget behavior.** The history is loaded when the widget is opened, not on
+  every page load. **Minimize** (and `Esc`) hides the window and keeps the
+  conversation and typed text; **Close** also resets the window to a new chat
+  (saved conversations stay in the history list). A reply that arrives after
+  the person opened another conversation is saved but not shown in the wrong
+  one. On phones the widget is a full-screen modal dialog (focus is kept inside,
+  the page behind does not scroll).
+- **Database.** Apply `backend/db/migrations/006_chatbot.sql` to existing
+  databases (see `backend/db/migrations/README.md`).
 
 ### Database
 
@@ -290,6 +339,12 @@ GEMINI_EMBEDDING_MODEL=gemini-embedding-001
 GEMINI_TEXT_MODEL=gemini-3.8-flash
 RECOMMEND_K=5
 RECOMMEND_THRESHOLD=0.75
+
+# Floating chatbot (all optional; defaults shown)
+# GEMINI_CHAT_MODEL=            # empty: GEMINI_TEXT_MODEL is used
+CHAT_RATE_LIMIT_MAX=20
+CHAT_RATE_LIMIT_WINDOW_MS=600000
+CHAT_AI_TIMEOUT_MS=45000
 ```
 
 The code defaults to MySQL port `8889` if `DB_PORT` is omitted; use the port
@@ -349,6 +404,11 @@ self-answer rejection, API validation/authentication, and AI service response
 handling. The suite uses controlled test dependencies; it does not prove live
 Gemini availability or a complete database-backed browser workflow.
 
+The chatbot tests (`test/chat*.test.js`) use an in-memory stand-in for the chat
+tables and a local fake Gemini server (both in `backend/test-support/`), so
+they never touch the real database or Gemini. They cover saving, failed and
+slow answers, isolation, rename/archive/delete and the rate limit.
+
 ### Frontend
 
 ```bash
@@ -360,10 +420,12 @@ npm run build
 The build checks production bundling. The lint script is present; check its
 output for existing source lint issues.
 
-`npm test` and `npm run test:watch` are listed in the frontend package scripts,
-but Vitest is not included in the frontend dependencies or lockfile. The test
-command therefore cannot currently run without first restoring/configuring the
-test runner. No frontend test files are currently present.
+`npm test` runs the Node built-in test runner (`node --test`) over
+`frontend/test/`. Those tests cover plain logic: pagination helpers, RAG upload
+errors and the chatbot's helpers (`chat-state.test.js`, `chat-errors.test.js`:
+conversation ids, the "late reply" guard, error messages, keyboard focus
+wrapping). Components are not rendered in tests, so the widget's screen
+behavior is checked in a browser.
 
 ### Postman
 
@@ -391,8 +453,14 @@ disposable development database. Do not put Gemini credentials in Postman.
 - **Pagination limits:** Semantic search is paginated only over its best `k`
   matches (at most 20), so it rarely spans more than two pages. The RAG
   document library (also shown on the Admin Documents tab) is not paginated.
-- **Frontend automated tests:** The Vitest scripts are configured without a
-  declared Vitest dependency, and no frontend test files are present.
+- **Frontend automated tests:** They cover plain logic only. There is no
+  component-rendering test setup (no Vitest or Testing Library), so screens are
+  checked by hand or in a browser.
+- **Chatbot limits:** Rename and archive exist in the API only (no screen).
+  The history list shows the latest 50 conversations, and a conversation opens
+  with its newest 500 messages. The rate limit is per server process (see
+  above). Conversations are not exported or automatically expired. Real Gemini
+  answers depend on the configured key and quota.
 - **Branding asset:** The interface uses its existing MessageSquare icon and
   Evangadi Forum text branding. An official Evangadi logo/fav-icon asset is not
   included.

@@ -3,8 +3,13 @@ import {
   NotFoundError,
   ServiceUnavailableError,
 } from "../../utils/errors/index.js";
-import { safeExecute } from "../../../db/config.js";
+import { db, safeExecute } from "../../../db/config.js";
 import { generateChatbotReply } from "./chatbot.service.js";
+
+const MAX_MESSAGE_LENGTH = 2000;
+const MAX_TITLE_LENGTH = 255;
+const HISTORY_MESSAGES = 12;
+const MAX_MESSAGES_RETURNED = 500;
 
 const normalizeUserId = (user) => {
   const id = Number(user?.id);
@@ -24,6 +29,15 @@ const normalizeSessionId = (sessionId) => {
   return id;
 };
 
+/** One line, no stray spaces: line breaks in a title break the history list. */
+const toSingleLine = (value) =>
+  String(value ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Cuts by characters (not UTF-16 units) so an emoji is never split in half. */
+const truncate = (value, max) => Array.from(value).slice(0, max).join("");
+
 const ensureOwnership = async (sessionId, userId) => {
   const rows = await safeExecute(
     `SELECT session_id FROM chat_sessions
@@ -33,28 +47,76 @@ const ensureOwnership = async (sessionId, userId) => {
   if (!rows.length) throw new NotFoundError("Chat session not found");
 };
 
-const insertMessage = async ({
-  sessionId,
-  userId,
-  role,
-  content,
-  modelName,
-}) => {
-  await safeExecute(
-    `INSERT INTO chat_messages
-      (session_id, user_id, role, content, model_name)
-     VALUES (?, ?, ?, ?, ?)`,
-    [sessionId, userId, role, content, modelName || null],
+/** The last saved messages of a conversation, oldest first. */
+const loadHistory = async (sessionId, userId) => {
+  const rows = await safeExecute(
+    `SELECT role, content
+     FROM chat_messages
+     WHERE session_id = ? AND user_id = ?
+     ORDER BY created_at DESC, message_id DESC
+     LIMIT ${HISTORY_MESSAGES}`,
+    [sessionId, userId],
   );
+  return rows.reverse();
 };
 
-const createSession = async ({ userId, firstMessage }) => {
-  const result = await safeExecute(
-    `INSERT INTO chat_sessions (user_id, title)
-     VALUES (?, ?)`,
-    [userId, firstMessage.slice(0, 255)],
-  );
-  return result.insertId;
+/**
+ * Saves a finished exchange in one transaction: the new conversation (if there
+ * is none yet), the user's message and the assistant's reply. Either all of it
+ * is saved or none of it, so a conversation never holds half an exchange.
+ */
+const saveExchange = async ({
+  getConnection,
+  userId,
+  sessionId,
+  text,
+  aiResult,
+}) => {
+  const connection = await getConnection();
+  try {
+    await connection.beginTransaction();
+
+    let activeSessionId = sessionId;
+    if (!activeSessionId) {
+      const [created] = await connection.execute(
+        `INSERT INTO chat_sessions (user_id, title) VALUES (?, ?)`,
+        [userId, truncate(toSingleLine(text), MAX_TITLE_LENGTH)],
+      );
+      activeSessionId = created.insertId;
+    }
+
+    await connection.execute(
+      `INSERT INTO chat_messages (session_id, user_id, role, content)
+       VALUES (?, ?, 'user', ?)`,
+      [activeSessionId, userId, text],
+    );
+    await connection.execute(
+      `INSERT INTO chat_messages (session_id, user_id, role, content, model_name)
+       VALUES (?, ?, 'assistant', ?, ?)`,
+      [activeSessionId, userId, aiResult.reply, aiResult.model || null],
+    );
+    await connection.execute(
+      `UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP
+       WHERE session_id = ? AND user_id = ?`,
+      [activeSessionId, userId],
+    );
+
+    await connection.commit();
+    return activeSessionId;
+  } catch (error) {
+    try {
+      await connection.rollback();
+    } catch {
+      // The original error is the one worth reporting.
+    }
+    // The conversation was deleted while the assistant was answering.
+    if (error?.code === "ER_NO_REFERENCED_ROW_2") {
+      throw new NotFoundError("Chat session not found");
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
 };
 
 export const generateChatReplyService = async (
@@ -64,67 +126,41 @@ export const generateChatReplyService = async (
   const userId = normalizeUserId(user);
   const text = String(message || "").trim();
   if (!text) throw new BadRequestError("Message is required");
-  if (text.length > 2000) {
-    throw new BadRequestError("Message must be 2000 characters or less");
-  }
-
-  const resolvedSessionId = normalizeSessionId(sessionId);
-  let activeSessionId;
-
-  if (resolvedSessionId) {
-    await ensureOwnership(resolvedSessionId, userId);
-    activeSessionId = resolvedSessionId;
-  } else {
-    activeSessionId = await createSession({ userId, firstMessage: text });
-  }
-
-  const historyRows = await safeExecute(
-    `SELECT role, content
-     FROM chat_messages
-     WHERE session_id = ? AND user_id = ?
-     ORDER BY created_at DESC, message_id DESC
-     LIMIT 12`,
-    [activeSessionId, userId],
-  );
-  const history = historyRows.reverse();
-
-  await insertMessage({
-    sessionId: activeSessionId,
-    userId,
-    role: "user",
-    content: text,
-  });
-
-  let aiResult;
-  try {
-    const generate = dependencies.generateReply || generateChatbotReply;
-    aiResult = await generate({
-      message: text,
-      history,
-      userName:
-        [user.firstName, user.lastName].filter(Boolean).join(" ") ||
-        "Forum user",
-    });
-  } catch (error) {
-    if (error instanceof ServiceUnavailableError) throw error;
-    throw new ServiceUnavailableError(
-      error?.message || "The AI assistant is temporarily unavailable.",
+  if (text.length > MAX_MESSAGE_LENGTH) {
+    throw new BadRequestError(
+      `Message must be ${MAX_MESSAGE_LENGTH} characters or less`,
     );
   }
 
-  await insertMessage({
-    sessionId: activeSessionId,
-    userId,
-    role: "assistant",
-    content: aiResult.reply,
-    modelName: aiResult.model,
-  });
+  const existingSessionId = normalizeSessionId(sessionId);
+  let history = [];
+  if (existingSessionId) {
+    await ensureOwnership(existingSessionId, userId);
+    history = await loadHistory(existingSessionId, userId);
+  }
 
-  await safeExecute(
-    `UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP
-     WHERE session_id = ? AND user_id = ?`,
-    [activeSessionId, userId],
-  );
+  // Ask the assistant first and save afterwards. If it fails, nothing was
+  // written: no empty conversation, and no unanswered message that would be
+  // sent to the assistant as context on the next try.
+  let aiResult;
+  try {
+    const generate = dependencies.generateReply || generateChatbotReply;
+    aiResult = await generate({ message: text, history });
+  } catch (error) {
+    if (error instanceof ServiceUnavailableError) throw error;
+    console.error("Chat assistant failed:", error?.name || "Error");
+    throw new ServiceUnavailableError(
+      "The AI assistant is temporarily unavailable. Please try again later.",
+    );
+  }
+
+  const activeSessionId = await saveExchange({
+    getConnection: dependencies.getConnection || (() => db.getConnection()),
+    userId,
+    sessionId: existingSessionId,
+    text,
+    aiResult,
+  });
 
   return {
     sessionId: activeSessionId,
@@ -143,7 +179,7 @@ export const listChatSessionsService = async ({
     `SELECT session_id, title, is_archived, created_at, updated_at
      FROM chat_sessions
      WHERE user_id = ? AND (? = 1 OR is_archived = 0)
-     ORDER BY updated_at DESC
+     ORDER BY updated_at DESC, session_id DESC
      LIMIT 50`,
     [userId, showArchived ? 1 : 0],
   );
@@ -156,14 +192,16 @@ export const getChatSessionMessagesService = async ({ user, sessionId }) => {
   if (!id) throw new BadRequestError("sessionId is required");
   await ensureOwnership(id, userId);
 
+  // Newest 500, shown oldest first, so a long conversation keeps its end.
   const rows = await safeExecute(
     `SELECT message_id, role, content, model_name, created_at
      FROM chat_messages
      WHERE session_id = ? AND user_id = ?
-     ORDER BY created_at ASC, message_id ASC
-     LIMIT 500`,
+     ORDER BY created_at DESC, message_id DESC
+     LIMIT ${MAX_MESSAGES_RETURNED}`,
     [id, userId],
   );
+  rows.reverse();
   return { sessionId: id, messages: rows, total: rows.length };
 };
 
@@ -181,8 +219,8 @@ export const updateChatSessionService = async ({
   const updates = [];
   const params = [];
   if (title !== undefined) {
-    const normalizedTitle = String(title || "").trim();
-    if (!normalizedTitle || normalizedTitle.length > 255) {
+    const normalizedTitle = toSingleLine(title);
+    if (!normalizedTitle || Array.from(normalizedTitle).length > MAX_TITLE_LENGTH) {
       throw new BadRequestError("title must be between 1 and 255 characters");
     }
     updates.push("title = ?");

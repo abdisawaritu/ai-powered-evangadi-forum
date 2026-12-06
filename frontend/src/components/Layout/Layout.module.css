@@ -315,3 +315,15 @@
 .layout__footer-title {
     font-size: var(--text-base);
 }
+
+/*
+ * Phone: the floating chat button (3.5rem, 0.75rem from the corner) covers the
+ * bottom-right corner, where the footer links are. Give the footer room below
+ * its content so nothing is hidden behind the button. This rule stays last so
+ * the footer rules above cannot override it.
+ */
+@media (max-width: 767px) {
+    .layout__footer {
+        padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+    }
+}

@@ -34,6 +34,13 @@ export class UnauthenticatedError extends CustomAPIError {
   }
 }
 
+export class TooManyRequestsError extends CustomAPIError {
+  constructor(message) {
+    super(message);
+    this.statusCode = StatusCodes.TOO_MANY_REQUESTS; // 429
+  }
+}
+
 export class ServiceUnavailableError extends CustomAPIError {
   constructor(message) {
     super(message);

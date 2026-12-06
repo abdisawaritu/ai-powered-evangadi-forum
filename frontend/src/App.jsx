@@ -76,6 +76,8 @@ function App() {
                 </RoleProtectedRoute>
               }
             />
+            {/* The assistant is the floating widget on every page. This keeps
+                old /chat links and bookmarks working. */}
             <Route
               path="/chat"
               element={<Navigate to="/dashboard" replace />}
