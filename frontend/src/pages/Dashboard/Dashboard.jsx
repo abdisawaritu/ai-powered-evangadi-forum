@@ -15,6 +15,12 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { BookOpen, Library, MessageSquare, PenSquare } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import Pagination from "../../components/Pagination/Pagination.jsx";
+import {
+  PAGE_SIZE_OPTIONS,
+  parseLimit,
+  parsePage,
+  withPageParams,
+} from "../../lib/pagination.js";
 import { questionService } from "../../services/question/question.service";
 import { isAuthoredByUser, timeAgo } from "../../lib/utils";
 import ui from "../../styles/pageStates.module.css";
@@ -102,19 +108,6 @@ function QuestionCard({ question, isMine }) {
 
 /** Quick-action links wait this long so the click pop is seen before the page changes. */
 const NAV_DELAY_MS = 320;
-const DEFAULT_PAGE_SIZE = 10;
-const ALLOWED_PAGE_SIZES = [10, 20, 50];
-
-function parsePage(value) {
-  const parsed = Number.parseInt(value, 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
-}
-
-function parseLimit(value) {
-  const parsed = Number.parseInt(value, 10);
-  return ALLOWED_PAGE_SIZES.includes(parsed) ? parsed : DEFAULT_PAGE_SIZE;
-}
-
 export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -152,8 +145,10 @@ export default function Dashboard() {
   // One result per request key; loading is derived (no setState in the effect body).
   const requestKey = `${semantic ? "semantic" : "keyword"}:${semantic || keyword}:page=${page}:limit=${limit}`;
   const activeFiltersRef = useRef(`${semantic}|${keyword}`);
+  const filtersKey = `${semantic}|${keyword}`;
   const [result, setResult] = useState({
     key: null,
+    filters: null,
     questions: [],
     meta: null,
     error: "",
@@ -163,31 +158,34 @@ export default function Dashboard() {
     () => (isLoading ? [] : result.questions),
     [isLoading, result.questions],
   );
-  const paginationMeta = isLoading ? null : result.meta;
+  // The last known page info stays while the next page loads, so the controls
+  // do not vanish and come back (they show "Loading…" and are disabled).
+  // Only for the same search; a different search starts without controls.
+  const paginationMeta = result.filters === filtersKey ? result.meta : null;
+  // Totals for the whole feed (all pages), not just the page on screen.
+  const summary = paginationMeta?.summary ?? null;
   const error = isLoading ? "" : result.error;
 
+  // A click on a page adds a history entry. Corrections made on the user's
+  // behalf (a page past the end, a new search) replace the current entry, so
+  // the Back button never lands on an address that is corrected again.
   const setPageParam = useCallback(
-    (nextPage) => {
-      const params = new URLSearchParams(searchParams);
-      if (nextPage <= 1) {
-        params.delete("page");
-      } else {
-        params.set("page", String(nextPage));
-      }
-      setSearchParams(params);
+    (nextPage, { replace = false } = {}) => {
+      setSearchParams(withPageParams(searchParams, { page: nextPage }), {
+        replace,
+      });
     },
     [searchParams, setSearchParams],
   );
 
   const setLimitParam = useCallback(
     (nextLimit) => {
-      const safeLimit = ALLOWED_PAGE_SIZES.includes(Number(nextLimit))
-        ? Number(nextLimit)
-        : DEFAULT_PAGE_SIZE;
-      const params = new URLSearchParams(searchParams);
-      params.set("limit", String(safeLimit));
-      params.delete("page");
-      setSearchParams(params);
+      setSearchParams(
+        withPageParams(searchParams, {
+          page: 1,
+          limit: parseLimit(nextLimit),
+        }),
+      );
     },
     [searchParams, setSearchParams],
   );
@@ -198,7 +196,7 @@ export default function Dashboard() {
     if (activeFiltersRef.current === activeFilters) return;
     activeFiltersRef.current = activeFilters;
     if (page !== 1) {
-      setPageParam(1);
+      setPageParam(1, { replace: true });
     }
   }, [keyword, semantic, page, setPageParam]);
 
@@ -223,6 +221,7 @@ export default function Dashboard() {
 
         setResult({
           key: requestKey,
+          filters: `${semantic}|${keyword}`,
           questions: payload?.data || [],
           meta: payload?.meta || null,
           error: "",
@@ -230,13 +229,14 @@ export default function Dashboard() {
 
         const serverPage = payload?.meta?.currentPage;
         if (Number.isInteger(serverPage) && serverPage !== page) {
-          setPageParam(serverPage);
+          setPageParam(serverPage, { replace: true });
         }
       })
       .catch((err) => {
         if (!cancelled)
           setResult({
             key: requestKey,
+            filters: `${semantic}|${keyword}`,
             questions: [],
             meta: null,
             // Semantic errors carry useful hints (e.g. minimum length); list errors stay generic.
@@ -250,13 +250,14 @@ export default function Dashboard() {
   }, [keyword, semantic, page, limit, requestKey, setPageParam]);
 
   const stats = useMemo(
-    () => ({
-      questions: questions.length,
-      replies: questions.reduce((sum, q) => sum + (q.answerCount || 0), 0),
-      unanswered: questions.filter((q) => !q.answerCount).length,
-      yours: questions.filter((q) => isAuthoredByUser(q, user)).length,
-    }),
-    [questions, user],
+    () =>
+      summary ?? {
+        questions: questions.length,
+        replies: questions.reduce((sum, q) => sum + (q.answerCount || 0), 0),
+        unanswered: questions.filter((q) => !q.answerCount).length,
+        yours: questions.filter((q) => isAuthoredByUser(q, user)).length,
+      },
+    [summary, questions, user],
   );
 
   // Computed from the questions the API returned for this feed (no fixed numbers).
@@ -365,7 +366,7 @@ export default function Dashboard() {
 
         {/* 2. Feed statistics below the shortcuts (hidden while searching). */}
         {!isSearching &&
-          (isLoading
+          (isLoading && !summary
             ? !error && (
                 <p className={styles.hero__note} role="status">
                   Loading snapshot for the list below...
@@ -374,7 +375,8 @@ export default function Dashboard() {
             : !error && (
                 <div className={styles.snapshot}>
                   <p className={styles.hero__note}>
-                    Figures below describe the current page of this feed.
+                    Figures below cover every question in this feed, not only
+                    the page shown.
                   </p>
                   <dl className={styles.stats} data-home-stats>
                     {statTiles.map(({ label, value }) => (
@@ -411,7 +413,7 @@ export default function Dashboard() {
           totalPages={paginationMeta?.totalPages || 0}
           totalItems={paginationMeta?.totalItems || 0}
           limit={limit}
-          limitOptions={ALLOWED_PAGE_SIZES}
+          limitOptions={PAGE_SIZE_OPTIONS}
           isLoading={isLoading}
           onChange={setPageParam}
           onLimitChange={setLimitParam}

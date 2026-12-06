@@ -10,6 +10,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
+import Pagination from "../../components/Pagination/Pagination.jsx";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from "../../lib/pagination.js";
 import { adminService } from "../../services/admin/admin.service.js";
 import { ragService } from "../../services/rag/rag.service.js";
 import styles from "./Admin.module.css";
@@ -23,73 +25,145 @@ const TABS = [
   { id: "audit", label: "Audit logs", icon: ShieldCheck },
 ];
 
+const NO_ROWS = [];
+
+// Each tab reads one page at a time from the server, which also does the
+// searching, so a search covers every record and not just the page on screen.
+const PAGED_TABS = {
+  users: (params) => adminService.getUsers(params),
+  questions: (params) => adminService.getQuestions(params),
+  answers: (params) => adminService.getAnswers(params),
+  reports: (params) => adminService.getReports({ ...params, status: "pending" }),
+  audit: (params) => adminService.getAuditLogs(params),
+};
+
 export default function Admin() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [overview, setOverview] = useState(null);
   const [activeTab, setActiveTab] = useState("users");
-  const [users, setUsers] = useState([]);
-  const [questions, setQuestions] = useState([]);
-  const [answers, setAnswers] = useState([]);
-  const [reports, setReports] = useState([]);
-  const [auditLogs, setAuditLogs] = useState([]);
-  const [documents, setDocuments] = useState([]);
+  // `searchInput` is what is typed; `search` is what is applied after a pause.
+  const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [paging, setPaging] = useState({
+    page: 1,
+    limit: DEFAULT_PAGE_SIZE,
+  });
+  const [reloadToken, setReloadToken] = useState(0);
+  const [result, setResult] = useState({
+    key: null,
+    rows: [],
+    meta: null,
+    error: "",
+  });
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
-  const loadOverviewAndUsers = async () => {
-    const [overviewData, userRows] = await Promise.all([
-      adminService.getOverview(),
-      adminService.getUsers(),
-    ]);
-    setOverview(overviewData);
-    setUsers(userRows);
+  // Loading is derived: the rows on screen belong to another view until the
+  // request for this tab, page and search has answered.
+  const viewKey = `${activeTab}|${paging.page}|${paging.limit}|${search}`;
+  const loading = result.key !== viewKey;
+  const rows = loading ? NO_ROWS : result.rows;
+  const meta = loading ? null : result.meta;
+  const loadError = loading ? "" : result.error;
+
+  const loadOverview = async () => {
+    try {
+      setOverview(await adminService.getOverview());
+    } catch (err) {
+      setError(err.message || "Unable to load administration data.");
+    }
+  };
+
+  // Reads the overview counts and the open list again (after a change).
+  const refresh = () => {
+    loadOverview();
+    setReloadToken((token) => token + 1);
   };
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      try {
-        setLoading(true);
-        setError("");
-        await loadOverviewAndUsers();
-      } catch (err) {
+    adminService
+      .getOverview()
+      .then((data) => {
+        if (mounted) setOverview(data);
+      })
+      .catch((err) => {
         if (mounted)
           setError(err.message || "Unable to load administration data.");
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
+      });
     return () => {
       mounted = false;
     };
   }, []);
 
-  const openTab = async (tab) => {
-    setActiveTab(tab);
-    setSearch("");
-    if (tab === "users") return;
+  // Apply the typed search shortly after typing stops, starting at page 1.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const term = searchInput.trim();
+      setSearch((current) => (current === term ? current : term));
+      setPaging((current) =>
+        current.page === 1 ? current : { ...current, page: 1 },
+      );
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
-    try {
-      setLoading(true);
-      setError("");
-      if (tab === "questions") setQuestions(await adminService.getQuestions());
-      if (tab === "answers") setAnswers(await adminService.getAnswers());
-      if (tab === "reports")
-        setReports(await adminService.getReports({ status: "pending" }));
-      if (tab === "documents") {
-        const response = await ragService.getDocuments();
-        setDocuments(Array.isArray(response?.data) ? response.data : []);
+  useEffect(() => {
+    let current = true;
+
+    (async () => {
+      try {
+        let loaded;
+        if (activeTab === "documents") {
+          const response = await ragService.getDocuments();
+          // Documents come from the RAG library API, which is not paginated.
+          loaded = {
+            data: Array.isArray(response?.data) ? response.data : [],
+            meta: null,
+          };
+        } else {
+          loaded = await PAGED_TABS[activeTab]({
+            page: paging.page,
+            limit: paging.limit,
+            ...(search ? { search } : {}),
+          });
+        }
+        if (!current) return;
+        setResult({
+          key: viewKey,
+          rows: loaded.data,
+          meta: loaded.meta,
+          error: "",
+        });
+        // The server moves a page past the end to the last page.
+        const serverPage = loaded.meta?.currentPage;
+        if (Number.isInteger(serverPage) && serverPage !== paging.page) {
+          setPaging((existing) => ({ ...existing, page: serverPage }));
+        }
+      } catch (err) {
+        if (current) {
+          setResult({
+            key: viewKey,
+            rows: [],
+            meta: null,
+            error: err.message || `Unable to load ${activeTab}.`,
+          });
+        }
       }
-      if (tab === "audit")
-        setAuditLogs(await adminService.getAuditLogs({ limit: 100 }));
-    } catch (err) {
-      setError(err.message || `Unable to load ${tab}.`);
-    } finally {
-      setLoading(false);
-    }
+    })();
+
+    return () => {
+      current = false;
+    };
+  }, [activeTab, paging, search, reloadToken, viewKey]);
+
+  const openTab = (tab) => {
+    setError("");
+    setActiveTab(tab);
+    setSearchInput("");
+    setSearch("");
+    setPaging((current) => ({ page: 1, limit: current.limit }));
   };
 
   const changeRole = async (userId, role) => {
@@ -97,10 +171,13 @@ export default function Admin() {
       setBusy(`role-${userId}`);
       setError("");
       await adminService.updateUserRole(userId, role);
-      setUsers((rows) =>
-        rows.map((row) => (row.user_id === userId ? { ...row, role } : row)),
-      );
-      await loadOverviewAndUsers();
+      setResult((existing) => ({
+        ...existing,
+        rows: existing.rows.map((row) =>
+          row.user_id === userId ? { ...row, role } : row,
+        ),
+      }));
+      refresh();
     } catch (err) {
       setError(err.message || "Unable to update user role.");
     } finally {
@@ -120,8 +197,7 @@ export default function Admin() {
             ? "Account restored by administrator"
             : `Account ${state} by administrator`,
       });
-      setUsers(await adminService.getUsers());
-      setOverview(await adminService.getOverview());
+      refresh();
     } catch (err) {
       setError(err.message || "Unable to update account state.");
     } finally {
@@ -136,8 +212,7 @@ export default function Admin() {
         action,
         note: `Moderated from Admin page (${action})`,
       });
-      setQuestions(await adminService.getQuestions());
-      setOverview(await adminService.getOverview());
+      refresh();
     } catch (err) {
       setError(err.message || "Unable to moderate question.");
     } finally {
@@ -152,8 +227,7 @@ export default function Admin() {
         action,
         note: `Moderated from Admin page (${action})`,
       });
-      setAnswers(await adminService.getAnswers());
-      setOverview(await adminService.getOverview());
+      refresh();
     } catch (err) {
       setError(err.message || "Unable to moderate answer.");
     } finally {
@@ -171,8 +245,7 @@ export default function Admin() {
         suspensionDays: action === "suspend" ? 7 : undefined,
         note: `Reviewed from Admin page (${action})`,
       });
-      setReports(await adminService.getReports({ status: "pending" }));
-      setOverview(await adminService.getOverview());
+      refresh();
     } catch (err) {
       setError(err.message || "Unable to review report.");
     } finally {
@@ -187,8 +260,7 @@ export default function Admin() {
       setBusy(`question-delete-${questionId}`);
       setError("");
       await adminService.deleteQuestion(questionId);
-      setQuestions(await adminService.getQuestions());
-      setOverview(await adminService.getOverview());
+      refresh();
     } catch (err) {
       setError(err.message || "Unable to delete question.");
     } finally {
@@ -202,8 +274,7 @@ export default function Admin() {
       setBusy(`answer-delete-${answerId}`);
       setError("");
       await adminService.deleteAnswer(answerId);
-      setAnswers(await adminService.getAnswers());
-      setOverview(await adminService.getOverview());
+      refresh();
     } catch (err) {
       setError(err.message || "Unable to delete answer.");
     } finally {
@@ -211,50 +282,17 @@ export default function Admin() {
     }
   };
 
-  const filteredUsers = useMemo(() => {
-    const term = search.toLowerCase();
-    return users.filter((row) =>
-      `${row.first_name} ${row.last_name} ${row.email} ${row.role}`
-        .toLowerCase()
-        .includes(term),
-    );
-  }, [users, search]);
-
-  const filteredQuestions = useMemo(() => {
-    const term = search.toLowerCase();
-    return questions.filter((row) =>
-      `${row.title} ${row.content} ${row.first_name} ${row.last_name}`
-        .toLowerCase()
-        .includes(term),
-    );
-  }, [questions, search]);
-
-  const filteredAnswers = useMemo(() => {
-    const term = search.toLowerCase();
-    return answers.filter((row) =>
-      `${row.content} ${row.question_title} ${row.first_name} ${row.last_name}`
-        .toLowerCase()
-        .includes(term),
-    );
-  }, [answers, search]);
-
-  const filteredReports = useMemo(() => {
-    const term = search.toLowerCase();
-    return reports.filter((row) =>
-      `${row.reporter_first_name || ""} ${row.reporter_last_name || ""} ${row.target_type || ""} ${row.reason || ""} ${row.description || ""}`
-        .toLowerCase()
-        .includes(term),
-    );
-  }, [reports, search]);
-
+  // The server already searched every list except documents.
   const filteredDocuments = useMemo(() => {
     const term = search.toLowerCase();
-    return documents.filter((row) =>
-      `${row.title || ""} ${row.original_name || ""} ${row.status || ""}`
-        .toLowerCase()
-        .includes(term),
-    );
-  }, [documents, search]);
+    return activeTab === "documents"
+      ? rows.filter((row) =>
+          `${row.title || ""} ${row.original_name || ""} ${row.status || ""}`
+            .toLowerCase()
+            .includes(term),
+        )
+      : [];
+  }, [activeTab, rows, search]);
 
   if (user?.role !== "admin") {
     return (
@@ -293,7 +331,7 @@ export default function Admin() {
         >
           <Users size={20} />
           <span>Users</span>
-          <strong>{loading ? "—" : (counts.userCount ?? 0)}</strong>
+          <strong>{overview ? (counts.userCount ?? 0) : "—"}</strong>
         </button>
         <button
           type="button"
@@ -302,7 +340,7 @@ export default function Admin() {
         >
           <Activity size={20} />
           <span>Active users</span>
-          <strong>{loading ? "—" : (counts.activeUserCount ?? 0)}</strong>
+          <strong>{overview ? (counts.activeUserCount ?? 0) : "—"}</strong>
         </button>
         <button
           type="button"
@@ -311,7 +349,7 @@ export default function Admin() {
         >
           <MessageSquare size={20} />
           <span>Questions</span>
-          <strong>{loading ? "—" : (counts.questionCount ?? 0)}</strong>
+          <strong>{overview ? (counts.questionCount ?? 0) : "—"}</strong>
         </button>
         <button
           type="button"
@@ -320,7 +358,7 @@ export default function Admin() {
         >
           <MessageSquare size={20} />
           <span>Answers</span>
-          <strong>{loading ? "—" : (counts.answerCount ?? 0)}</strong>
+          <strong>{overview ? (counts.answerCount ?? 0) : "—"}</strong>
         </button>
         <button
           type="button"
@@ -329,7 +367,7 @@ export default function Admin() {
         >
           <Library size={20} />
           <span>Documents</span>
-          <strong>{loading ? "—" : (counts.documentCount ?? 0)}</strong>
+          <strong>{overview ? (counts.documentCount ?? 0) : "—"}</strong>
         </button>
         <button
           type="button"
@@ -338,7 +376,7 @@ export default function Admin() {
         >
           <AlertTriangle size={20} />
           <span>Reports</span>
-          <strong>{loading ? "—" : (counts.pendingReportCount ?? 0)}</strong>
+          <strong>{overview ? (counts.pendingReportCount ?? 0) : "—"}</strong>
         </button>
       </section>
 
@@ -363,8 +401,8 @@ export default function Admin() {
               <Search size={17} />
               <span className={styles.srOnly}>Search</span>
               <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="Search records"
               />
             </label>
@@ -375,9 +413,13 @@ export default function Admin() {
           <p className={styles.state} role="status">
             Loading records…
           </p>
+        ) : loadError ? (
+          <p className={styles.error} role="alert">
+            {loadError}
+          </p>
         ) : activeTab === "users" ? (
           <div className={styles.tableWrap}>
-            {filteredUsers.length ? (
+            {rows.length ? (
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -389,7 +431,7 @@ export default function Admin() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredUsers.map((row) => (
+                  {rows.map((row) => (
                     <tr key={row.user_id}>
                       <td>
                         {row.first_name} {row.last_name}
@@ -468,8 +510,8 @@ export default function Admin() {
           </div>
         ) : activeTab === "questions" ? (
           <div className={styles.recordList}>
-            {filteredQuestions.length ? (
-              filteredQuestions.map((row) => (
+            {rows.length ? (
+              rows.map((row) => (
                 <article className={styles.record} key={row.question_id}>
                   <div
                     className={styles.recordMain}
@@ -544,8 +586,8 @@ export default function Admin() {
           </div>
         ) : activeTab === "answers" ? (
           <div className={styles.recordList}>
-            {filteredAnswers.length ? (
-              filteredAnswers.map((row) => (
+            {rows.length ? (
+              rows.map((row) => (
                 <article className={styles.record} key={row.answer_id}>
                   <div
                     className={styles.recordMain}
@@ -655,8 +697,8 @@ export default function Admin() {
           </div>
         ) : activeTab === "reports" ? (
           <div className={styles.recordList}>
-            {filteredReports.length ? (
-              filteredReports.map((row) => (
+            {rows.length ? (
+              rows.map((row) => (
                 <article className={styles.record} key={row.report_id}>
                   <div className={styles.recordMain}>
                     <strong>
@@ -745,8 +787,8 @@ export default function Admin() {
           </div>
         ) : (
           <div className={styles.auditList}>
-            {auditLogs.length ? (
-              auditLogs.map((log) => (
+            {rows.length ? (
+              rows.map((log) => (
                 <article className={styles.auditItem} key={log.log_id}>
                   <strong>{log.action_type}</strong>
                   <p>{log.note || `${log.target_type} #${log.target_id}`}</p>
@@ -760,6 +802,19 @@ export default function Admin() {
               <p className={styles.state}>No moderation activity yet.</p>
             )}
           </div>
+        )}
+
+        {activeTab !== "documents" && meta && (
+          <Pagination
+            currentPage={meta.currentPage}
+            totalPages={meta.totalPages}
+            totalItems={meta.totalItems}
+            limit={paging.limit}
+            limitOptions={PAGE_SIZE_OPTIONS}
+            isLoading={loading}
+            onChange={(page) => setPaging((current) => ({ ...current, page }))}
+            onLimitChange={(limit) => setPaging({ page: 1, limit })}
+          />
         )}
       </section>
     </main>

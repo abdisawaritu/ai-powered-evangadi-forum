@@ -588,3 +588,9 @@
     flex-direction: column;
   }
 }
+
+/* The old page of answers stays visible, dimmed, while the next one loads. */
+.questionDetails__answerList[aria-busy="true"] {
+  opacity: 0.55;
+  pointer-events: none;
+}

@@ -9,7 +9,7 @@ import {
   accountStateValidation,
   moderationValidation,
   positiveIdValidation,
-  auditValidation,
+  adminListValidation,
 } from "../validations/admin.validation.js";
 import {
   getAdminOverviewController,
@@ -31,7 +31,12 @@ const router = express.Router();
 router.use(authenticateUser);
 
 router.get("/overview", authorizeAdmin, getAdminOverviewController);
-router.get("/users", authorizeAdmin, listAdminUsersController);
+router.get(
+  "/users",
+  authorizeAdmin,
+  adminListValidation,
+  listAdminUsersController,
+);
 router.patch(
   "/users/:userId/role",
   roleValidation,
@@ -48,6 +53,7 @@ router.patch(
 router.get(
   "/questions",
   authorizeModeratorOrAdmin,
+  adminListValidation,
   listAdminQuestionsController,
 );
 router.patch(
@@ -57,7 +63,12 @@ router.patch(
   authorizeModeratorOrAdmin,
   moderateQuestionController,
 );
-router.get("/answers", authorizeModeratorOrAdmin, listAdminAnswersController);
+router.get(
+  "/answers",
+  authorizeModeratorOrAdmin,
+  adminListValidation,
+  listAdminAnswersController,
+);
 router.patch(
   "/answers/:answerId/moderation",
   positiveIdValidation,
@@ -67,11 +78,16 @@ router.patch(
 );
 router.get(
   "/audit-logs",
-  auditValidation,
   authorizeModeratorOrAdmin,
+  adminListValidation,
   listAdminAuditLogsController,
 );
-router.get("/reports", authorizeModeratorOrAdmin, listAdminReportsController);
+router.get(
+  "/reports",
+  authorizeModeratorOrAdmin,
+  adminListValidation,
+  listAdminReportsController,
+);
 router.patch(
   "/reports/:reportId/review",
   positiveIdValidation,

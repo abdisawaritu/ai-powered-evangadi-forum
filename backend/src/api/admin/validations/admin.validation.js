@@ -1,5 +1,6 @@
 import { body, param, query } from "express-validator";
 import { validationErrorHandler } from "../../../middleware/validation-handler.js";
+import { paginationQueryRules } from "../../../utils/pagination.js";
 
 export const positiveIdValidation = [
   param("userId")
@@ -68,10 +69,14 @@ export const moderationValidation = [
   validationErrorHandler,
 ];
 
-export const auditValidation = [
-  query("limit")
+/** `page`, `limit` and an optional `search` text for the admin lists. */
+export const adminListValidation = [
+  ...paginationQueryRules(),
+  query("search")
     .optional()
-    .isInt({ min: 1, max: 200 })
-    .withMessage("Limit must be between 1 and 200"),
+    .isString()
+    .withMessage("search must be text")
+    .isLength({ max: 100 })
+    .withMessage("search must be 100 characters or fewer"),
   validationErrorHandler,
 ];

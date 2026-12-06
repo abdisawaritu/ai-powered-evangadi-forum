@@ -88,6 +88,7 @@ export const searchQuestionsSemanticController = async (req, res, next) => {
       threshold,
       page,
       limit,
+      userId: req.user?.id,
     });
 
     res.status(StatusCodes.OK).json({

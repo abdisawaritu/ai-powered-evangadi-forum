@@ -214,3 +214,9 @@
     height: 2.5rem;
   }
 }
+
+/* Old page stays visible, dimmed, while the next page loads. */
+.myQuestions__list[aria-busy="true"] {
+  opacity: 0.55;
+  pointer-events: none;
+}

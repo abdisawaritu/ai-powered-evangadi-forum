@@ -13,6 +13,10 @@ import {
   normalizeVectorSearchOptions,
   parseStoredEmbedding,
 } from "./vector.service.js";
+import {
+  buildPaginationMeta,
+  normalizePagination,
+} from "../../../utils/pagination.js";
 
 export {
   cosineSimilarity,
@@ -23,39 +27,31 @@ export {
   parseStoredEmbedding,
 };
 
-const DEFAULT_PAGE = 1;
-const DEFAULT_LIMIT = 10;
-const ALLOWED_LIMITS = new Set([10, 20, 50]);
+// Query embeddings are kept briefly so paging through one search, or repeating
+// it, does not call Gemini again. Only the vector of the search text is kept.
+const QUERY_EMBEDDING_TTL_MS = 10 * 60 * 1000;
+const QUERY_EMBEDDING_MAX_ENTRIES = 200;
+const queryEmbeddingCache = new Map();
 
-const normalizePagination = ({ page, limit }) => {
-  const parsedPage = Number.parseInt(page, 10);
-  const parsedLimit = Number.parseInt(limit, 10);
+export const clearQueryEmbeddingCache = () => queryEmbeddingCache.clear();
 
-  return {
-    page:
-      Number.isInteger(parsedPage) && parsedPage > 0
-        ? parsedPage
-        : DEFAULT_PAGE,
-    limit:
-      Number.isInteger(parsedLimit) && ALLOWED_LIMITS.has(parsedLimit)
-        ? parsedLimit
-        : DEFAULT_LIMIT,
-  };
-};
+const getQueryEmbedding = async (queryText, embeddingGenerator) => {
+  const now = Date.now();
+  const cached = queryEmbeddingCache.get(queryText);
+  if (cached && cached.expiresAt > now) return cached.vector;
+  queryEmbeddingCache.delete(queryText);
 
-const buildPaginationMeta = ({ page, limit, totalItems }) => {
-  const totalPages = totalItems > 0 ? Math.ceil(totalItems / limit) : 0;
-  const currentPage =
-    totalPages > 0 ? Math.min(Math.max(page, 1), totalPages) : DEFAULT_PAGE;
+  const { vector } = await embeddingGenerator(queryText, "RETRIEVAL_QUERY");
 
-  return {
-    currentPage,
-    limit,
-    totalItems,
-    totalPages,
-    hasNextPage: currentPage < totalPages,
-    hasPreviousPage: currentPage > 1,
-  };
+  if (queryEmbeddingCache.size >= QUERY_EMBEDDING_MAX_ENTRIES) {
+    // Maps keep insertion order, so the first key is the oldest entry.
+    queryEmbeddingCache.delete(queryEmbeddingCache.keys().next().value);
+  }
+  queryEmbeddingCache.set(queryText, {
+    vector,
+    expiresAt: now + QUERY_EMBEDDING_TTL_MS,
+  });
+  return vector;
 };
 
 /**
@@ -148,6 +144,13 @@ export const createQuestionWithVectorService = async (
   }
 };
 
+const toFeedSummary = (row) => ({
+  questions: Number(row?.questions) || 0,
+  replies: Number(row?.replies) || 0,
+  unanswered: Number(row?.unanswered) || 0,
+  yours: Number(row?.yours) || 0,
+});
+
 /**
  * Lists questions with optional keyword search and 'mine' filter.
  */
@@ -177,14 +180,26 @@ export const getQuestionsService = async ({
   const whereSql =
     whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
-  const countSql = `
-    SELECT COUNT(*) AS total
-    FROM questions q
-    ${whereSql}
+  // One query gives the page count and the totals for the whole filtered feed.
+  const summarySql = `
+    SELECT COUNT(*) AS questions,
+           COALESCE(SUM(t.answerCount), 0) AS replies,
+           COALESCE(SUM(t.answerCount = 0), 0) AS unanswered,
+           COALESCE(SUM(t.user_id = ?), 0) AS yours
+    FROM (
+      SELECT q.question_id, q.user_id,
+             (SELECT COUNT(*) FROM answers a
+               WHERE a.question_id = q.question_id
+                 AND a.moderation_status = 'visible' AND a.is_deleted = 0
+             ) AS answerCount
+      FROM questions q
+      ${whereSql}
+    ) t
   `;
 
-  const countRows = await safeExecute(countSql, params);
-  const totalItems = Number(countRows?.[0]?.total || 0);
+  const summaryRows = await safeExecute(summarySql, [userId ?? 0, ...params]);
+  const summary = toFeedSummary(summaryRows?.[0]);
+  const totalItems = summary.questions;
   const meta = buildPaginationMeta({
     page: pagination.page,
     limit: pagination.limit,
@@ -234,6 +249,7 @@ export const getQuestionsService = async ({
     data,
     meta: {
       ...meta,
+      summary,
       sortBy: "newest",
       sortOrder: "desc",
     },
@@ -353,6 +369,8 @@ export const searchQuestionsSemanticService = async ({
   threshold,
   page,
   limit,
+  userId,
+  embeddingGenerator = generateRequiredTextEmbedding,
 }) => {
   const options = normalizeVectorSearchOptions({ k, threshold });
   const pagination = normalizePagination({ page, limit });
@@ -361,10 +379,7 @@ export const searchQuestionsSemanticService = async ({
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
-  const { vector: queryVector } = await generateRequiredTextEmbedding(
-    queryText,
-    "RETRIEVAL_QUERY",
-  );
+  const queryVector = await getQueryEmbedding(queryText, embeddingGenerator);
 
   const vectorsSql = `
     SELECT qv.question_id, qv.embedding, qv.source_text, q.title, q.content
@@ -404,13 +419,13 @@ export const searchQuestionsSemanticService = async ({
     totalItems: topHits.length,
   });
   const offset = (meta.currentPage - 1) * meta.limit;
-  const pageHits = topHits.slice(offset, offset + meta.limit);
 
-  if (pageHits.length === 0) {
+  if (topHits.length === 0) {
     return {
       data: [],
       meta: {
         ...meta,
+        summary: toFeedSummary(null),
         total: topHits.length,
         ...options,
         query,
@@ -419,7 +434,8 @@ export const searchQuestionsSemanticService = async ({
     };
   }
 
-  const questionIds = pageHits.map((h) => h.questionId);
+  // Details are read for every hit (at most 20) so the totals cover them all.
+  const questionIds = topHits.map((h) => h.questionId);
   const placeholders = questionIds.map(() => "?").join(",");
 
   const detailsSql = `
@@ -447,11 +463,11 @@ export const searchQuestionsSemanticService = async ({
     detailsMap.set(r.id, r);
   }
 
-  const data = [];
-  for (const hit of pageHits) {
+  const allData = [];
+  for (const hit of topHits) {
     const r = detailsMap.get(hit.questionId);
     if (r) {
-      data.push({
+      allData.push({
         id: r.id,
         questionHash: r.questionHash,
         title: r.title,
@@ -469,10 +485,18 @@ export const searchQuestionsSemanticService = async ({
     }
   }
 
+  const summary = toFeedSummary({
+    questions: allData.length,
+    replies: allData.reduce((sum, q) => sum + q.answerCount, 0),
+    unanswered: allData.filter((q) => q.answerCount === 0).length,
+    yours: allData.filter((q) => Number(q.author.id) === Number(userId)).length,
+  });
+
   return {
-    data,
+    data: allData.slice(offset, offset + meta.limit),
     meta: {
       ...meta,
+      summary,
       total: topHits.length,
       ...options,
       query,

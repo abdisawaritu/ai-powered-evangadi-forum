@@ -1,5 +1,6 @@
 import { body, param, query } from "express-validator";
 import { validationErrorHandler } from "../../../middleware/validation-handler.js";
+import { paginationQueryRules } from "../../../utils/pagination.js";
 
 export const createAnswerValidation = [
   body("questionId")
@@ -30,16 +31,7 @@ export const getAnswersValidation = [
     .optional()
     .isIn(["newest", "oldest"])
     .withMessage("sortBy must be one of newest, oldest"),
-  query("page")
-    .optional()
-    .isInt({ min: 1 })
-    .withMessage("page must be a positive integer")
-    .toInt(),
-  query("limit")
-    .optional()
-    .isIn(["10", "20", "50"])
-    .withMessage("limit must be one of 10, 20, or 50")
-    .toInt(),
+  ...paginationQueryRules(),
   validationErrorHandler,
 ];
 

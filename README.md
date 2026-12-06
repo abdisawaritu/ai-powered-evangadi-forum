@@ -181,14 +181,31 @@ user in.
 | `POST /api/auth/register` | Public | Register with JSON `{ "firstName", "lastName", "email", "password" }`. Names must be at least 3 characters; password at least 8. Returns `201` and a user object (no token). |
 | `POST /api/auth/login` | Public | Login with `{ "email", "password" }`. Returns `200` with `user` and `token`. |
 | `POST /api/questions` | JWT | Create a question with `{ "title", "content" }`. Title is 5–255 characters; content is at least 10. Returns `201` with the question in `data`. |
-| `GET /api/questions` | JWT | List newest questions. Optional query parameters: `search` for keyword matching and `mine=true` for the authenticated user's questions. Returns `data` and `meta`; maximum 100 questions. |
-| `GET /api/questions/search` | JWT | Semantic search. Required `query` is at least 5 characters; optional `k` is 1–20 and `threshold` is 0–1. Returns matches in `data` and search details in `meta`. |
-| `GET /api/questions/:questionHash` | JWT | Fetch a question and its answers. Hash must be 16 lowercase hexadecimal characters. Returns `question`, `answers`, and `answersMeta`; maximum 100 answers. |
+| `GET /api/questions` | JWT | List newest questions. Optional query parameters: `search` for keyword matching and `mine=true` for the authenticated user's questions. Paginated (see [Pagination](#pagination)). Returns `data` and `meta`, which includes `summary` (`questions`, `replies`, `unanswered`, `yours`) for the whole filtered feed. |
+| `GET /api/questions/search` | JWT | Semantic search. Required `query` is at least 5 characters; optional `k` is 1–20 and `threshold` is 0–1. Returns matches in `data` and search details in `meta`. Paginated over at most `k` matches; the query's embedding is cached for 10 minutes, so changing page does not call Gemini again. |
+| `GET /api/questions/:questionHash` | JWT | Fetch a question and its answers. Hash must be 16 lowercase hexadecimal characters. Answers are paginated, oldest first. Returns `question`, `answers`, and `answersMeta`. |
+| `GET /api/answers` | JWT | Answers for `questionId`, newest first by default (`sortBy=oldest` reverses it). Paginated. |
+| `GET /api/admin/users`, `/questions`, `/answers`, `/reports`, `/audit-logs` | Admin or moderator (users: admin) | Paginated admin lists. Each also accepts `search` (up to 100 characters; not on audit logs), matched on the server across all records. |
 | `GET /api/questions/:questionHash/similar` | JWT | Find similar questions using the stored question embedding. Optional `k` is 1–20 and `threshold` is 0–1. Returns matches in `data` and details in `meta`. |
 | `POST /api/questions/draft-coach` | JWT | Generate question-draft suggestions with `{ "title", "content" }`; the question length rules apply. Returns `data.tips` (3–5 suggestions). |
 | `POST /api/questions/:questionHash/answer-fit` | JWT | Assess an answer draft with `{ "answerText" }`; text must be at least 20 characters. Returns `data.level` (`strong`, `partial`, or `weak`) and `data.note`. |
 | `POST /api/answers` | JWT | Create an answer with `{ "questionId", "content" }`; ID must be positive and content at least 20 characters. Returns `201` with the saved answer in `data`. A user cannot answer their own question. |
 | `GET /health` | JWT | Returns a status and timestamp. This health route is authenticated in the current backend. |
+
+### Pagination
+
+Lists that can grow take `page` (a positive integer, default 1) and `limit`
+(`10`, `20` or `50`, default 10). Anything else is a `400` with a `msg`. The
+response carries `meta` (`answersMeta` on the question route) with
+`currentPage`, `limit`, `totalItems`, `totalPages`, `hasNextPage` and
+`hasPreviousPage`. A page past the end returns the last page (check
+`currentPage`), and an empty result is page 1 of 0. Lists are ordered with a
+unique tie-breaker so a row never appears on two pages.
+
+On the website the Home feed (`?page=`, `?limit=`), My Questions, the answers
+on a question (`?answersPage=`, `?answersLimit=`) and every admin list except
+Documents are paginated; the page is kept in the address. The Documents tab
+reads the RAG library, which is not paginated.
 
 Typical status codes include `201` for creation, `400` for validation or
 business-rule errors, `401` for invalid/missing authentication, `404` for a
@@ -371,8 +388,9 @@ disposable development database. Do not put Gemini credentials in Postman.
 - **RAG is incomplete:** `/rag-documents` is currently a placeholder page.
   Although the schema includes document tables and the landing page describes
   RAG concepts, no document upload, retrieval, or RAG API routes are mounted.
-- **List limits:** Question feeds return at most 100 records; question details
-  return at most 100 answers. Pagination is not implemented.
+- **Pagination limits:** Semantic search is paginated only over its best `k`
+  matches (at most 20), so it rarely spans more than two pages. The RAG
+  document library (also shown on the Admin Documents tab) is not paginated.
 - **Frontend automated tests:** The Vitest scripts are configured without a
   declared Vitest dependency, and no frontend test files are present.
 - **Branding asset:** The interface uses its existing MessageSquare icon and

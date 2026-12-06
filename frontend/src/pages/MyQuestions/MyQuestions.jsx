@@ -4,12 +4,15 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { timeAgo } from "../../lib/utils";
 import Pagination from "../../components/Pagination/Pagination.jsx";
+import {
+  DEFAULT_PAGE_SIZE,
+  PAGE_SIZE_OPTIONS,
+  parseLimit,
+} from "../../lib/pagination.js";
 import { questionService } from "../../services/question/question.service.js";
 import pageStates from "../../styles/pageStates.module.css";
 import styles from "./MyQuestions.module.css";
 
-const DEFAULT_PAGE_SIZE = 10;
-const ALLOWED_PAGE_SIZES = [10, 20, 50];
 
 function getErrorMessage(error) {
   return (
@@ -36,14 +39,20 @@ function getExcerpt(content) {
 export default function MyQuestions() {
   const { user } = useAuth();
   const userKey = user?.id == null ? null : String(user.id);
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(DEFAULT_PAGE_SIZE);
+  // The chosen page belongs to one signed-in user; a different user starts at
+  // page 1 (derived here, so no effect has to reset it).
+  const [pager, setPager] = useState({
+    userKey,
+    page: 1,
+    limit: DEFAULT_PAGE_SIZE,
+  });
+  const ownPager =
+    pager.userKey === userKey
+      ? pager
+      : { userKey, page: 1, limit: DEFAULT_PAGE_SIZE };
+  const { page, limit } = ownPager;
   const [requestState, setRequestState] = useState(null);
-
-  useEffect(() => {
-    setPage(1);
-    setLimit(DEFAULT_PAGE_SIZE);
-  }, [userKey]);
+  const requestKey = `${userKey}:${page}:${limit}`;
 
   useEffect(() => {
     if (userKey === null) return undefined;
@@ -62,17 +71,21 @@ export default function MyQuestions() {
         if (isCurrentRequest) {
           const currentPage = Number(response?.meta?.currentPage || page);
           setRequestState({
+            key: requestKey,
             userKey,
             status: "success",
             data: response.data,
             meta: response?.meta || null,
           });
-          if (currentPage !== page) setPage(currentPage);
+          if (currentPage !== page) {
+            setPager({ userKey, page: currentPage, limit });
+          }
         }
       })
       .catch((error) => {
         if (isCurrentRequest) {
           setRequestState({
+            key: requestKey,
             userKey,
             status: "error",
             message: getErrorMessage(error),
@@ -83,10 +96,12 @@ export default function MyQuestions() {
     return () => {
       isCurrentRequest = false;
     };
-  }, [page, limit, userKey]);
+  }, [page, limit, userKey, requestKey]);
 
   const currentResult = requestState?.userKey === userKey ? requestState : null;
   const isLoading = userKey !== null && currentResult === null;
+  // Changing page keeps the old list on screen (dimmed) until the new one arrives.
+  const isFetching = currentResult !== null && currentResult.key !== requestKey;
   const errorMessage =
     userKey === null
       ? "Unable to identify the signed-in user."
@@ -152,7 +167,7 @@ export default function MyQuestions() {
         </section>
       ) : (
         <>
-          <ul className={styles.myQuestions__list}>
+          <ul className={styles.myQuestions__list} aria-busy={isFetching}>
             {questions.map((question) => {
               const answerCount = Number(question.answerCount || 0);
               const excerpt = getExcerpt(question.content);
@@ -200,16 +215,18 @@ export default function MyQuestions() {
             totalPages={paginationMeta?.totalPages || 0}
             totalItems={paginationMeta?.totalItems || 0}
             limit={limit}
-            limitOptions={ALLOWED_PAGE_SIZES}
-            isLoading={isLoading}
-            onChange={setPage}
-            onLimitChange={(nextLimit) => {
-              const safeLimit = ALLOWED_PAGE_SIZES.includes(Number(nextLimit))
-                ? Number(nextLimit)
-                : DEFAULT_PAGE_SIZE;
-              setLimit(safeLimit);
-              setPage(1);
-            }}
+            limitOptions={PAGE_SIZE_OPTIONS}
+            isLoading={isFetching}
+            onChange={(nextPage) =>
+              setPager({ userKey, page: nextPage, limit })
+            }
+            onLimitChange={(nextLimit) =>
+              setPager({
+                userKey,
+                page: 1,
+                limit: parseLimit(nextLimit),
+              })
+            }
           />
         </>
       )}

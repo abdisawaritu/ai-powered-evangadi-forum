@@ -15,6 +15,12 @@ import {
   deleteAdminAnswerService,
 } from "../service/admin.service.js";
 
+const listOptions = (req) => ({
+  page: req.query.page,
+  limit: req.query.limit,
+  search: req.query.search,
+});
+
 export const getAdminOverviewController = async (req, res, next) => {
   try {
     const data = await getAdminOverviewService();
@@ -26,8 +32,8 @@ export const getAdminOverviewController = async (req, res, next) => {
 
 export const listAdminUsersController = async (req, res, next) => {
   try {
-    const data = await listAdminUsersService();
-    res.status(StatusCodes.OK).json({ success: true, data });
+    const { data, meta } = await listAdminUsersService(listOptions(req));
+    res.status(StatusCodes.OK).json({ success: true, data, meta });
   } catch (error) {
     next(error);
   }
@@ -63,8 +69,8 @@ export const updateAdminUserAccountStateController = async (req, res, next) => {
 
 export const listAdminQuestionsController = async (req, res, next) => {
   try {
-    const data = await listAdminQuestionsService();
-    res.status(StatusCodes.OK).json({ success: true, data });
+    const { data, meta } = await listAdminQuestionsService(listOptions(req));
+    res.status(StatusCodes.OK).json({ success: true, data, meta });
   } catch (error) {
     next(error);
   }
@@ -72,8 +78,8 @@ export const listAdminQuestionsController = async (req, res, next) => {
 
 export const listAdminAnswersController = async (req, res, next) => {
   try {
-    const data = await listAdminAnswersService();
-    res.status(StatusCodes.OK).json({ success: true, data });
+    const { data, meta } = await listAdminAnswersService(listOptions(req));
+    res.status(StatusCodes.OK).json({ success: true, data, meta });
   } catch (error) {
     next(error);
   }
@@ -109,10 +115,8 @@ export const moderateAnswerController = async (req, res, next) => {
 
 export const listAdminAuditLogsController = async (req, res, next) => {
   try {
-    const data = await listAdminAuditLogsService({
-      limit: req.query.limit || 100,
-    });
-    res.status(StatusCodes.OK).json({ success: true, data });
+    const { data, meta } = await listAdminAuditLogsService(listOptions(req));
+    res.status(StatusCodes.OK).json({ success: true, data, meta });
   } catch (error) {
     next(error);
   }
@@ -120,11 +124,12 @@ export const listAdminAuditLogsController = async (req, res, next) => {
 
 export const listAdminReportsController = async (req, res, next) => {
   try {
-    const data = await listAdminReportsService({
+    const { data, meta } = await listAdminReportsService({
+      ...listOptions(req),
       status: req.query.status,
       targetType: req.query.targetType,
     });
-    res.status(StatusCodes.OK).json({ success: true, data });
+    res.status(StatusCodes.OK).json({ success: true, data, meta });
   } catch (error) {
     next(error);
   }

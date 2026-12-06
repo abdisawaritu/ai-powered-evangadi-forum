@@ -2,12 +2,19 @@ import { apiClient } from "../core/api.client.js";
 
 const unwrap = (response, fallback) => response.data?.data ?? fallback;
 
+// Paginated lists: the rows plus the page information (`meta`).
+const unwrapPage = (response) => ({
+  data: response.data?.data ?? [],
+  meta: response.data?.meta ?? null,
+});
+
 export const adminService = {
   async getOverview() {
     return unwrap(await apiClient.get("/api/admin/overview"), null);
   },
-  async getUsers() {
-    return unwrap(await apiClient.get("/api/admin/users"), []);
+  /** @param {{ page?: number, limit?: number, search?: string }} [params] */
+  async getUsers(params = {}) {
+    return unwrapPage(await apiClient.get("/api/admin/users", { params }));
   },
   async updateUserRole(userId, role) {
     return unwrap(
@@ -24,11 +31,11 @@ export const adminService = {
       null,
     );
   },
-  async getQuestions() {
-    return unwrap(await apiClient.get("/api/admin/questions"), []);
+  async getQuestions(params = {}) {
+    return unwrapPage(await apiClient.get("/api/admin/questions", { params }));
   },
-  async getAnswers() {
-    return unwrap(await apiClient.get("/api/admin/answers"), []);
+  async getAnswers(params = {}) {
+    return unwrapPage(await apiClient.get("/api/admin/answers", { params }));
   },
   async moderateQuestion(questionId, payload) {
     return unwrap(
@@ -49,10 +56,10 @@ export const adminService = {
     );
   },
   async getAuditLogs(params = {}) {
-    return unwrap(await apiClient.get("/api/admin/audit-logs", { params }), []);
+    return unwrapPage(await apiClient.get("/api/admin/audit-logs", { params }));
   },
   async getReports(params = {}) {
-    return unwrap(await apiClient.get("/api/admin/reports", { params }), []);
+    return unwrapPage(await apiClient.get("/api/admin/reports", { params }));
   },
   async reviewReport(reportId, payload) {
     return unwrap(

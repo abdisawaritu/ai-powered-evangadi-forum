@@ -4,6 +4,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from "../../../utils/errors/index.js";
+import { buildPaginationMeta, paginate } from "../../../utils/pagination.js";
 
 const isMissingModerationSchema = (error) =>
   error?.code === "ER_BAD_FIELD_ERROR" ||
@@ -95,14 +96,59 @@ export const getAdminOverviewService = async () => ({
   },
 });
 
-export const listAdminUsersService = async () =>
-  safeExecute(
-    `SELECT user_id, first_name, last_name, email, role, account_status,
+/**
+ * Builds a "contains" filter over several columns (or SQL expressions).
+ * `%`, `_` and backslashes in the text are escaped so they match literally.
+ */
+const buildSearchFilter = (search, columns) => {
+  const term = typeof search === "string" ? search.trim() : "";
+  if (!term) return { clause: "", params: [] };
+  const like = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  return {
+    clause: `(${columns.map((column) => `${column} LIKE ?`).join(" OR ")})`,
+    params: columns.map(() => like),
+  };
+};
+
+const toWhere = (clauses) =>
+  clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+
+/** Counts with `countSql`, then reads one page with `pageSql` (no LIMIT in it). */
+const listPage = async ({ page, limit, countSql, pageSql, params }) => {
+  const { rows, meta } = await paginate({
+    page,
+    limit,
+    countRows: async () =>
+      (await safeExecute(countSql, params))?.[0]?.total ?? 0,
+    fetchPage: (pageLimit, offset) =>
+      safeExecute(`${pageSql} LIMIT ? OFFSET ?`, [
+        ...params,
+        pageLimit,
+        offset,
+      ]),
+  });
+  return { data: rows, meta };
+};
+
+export const listAdminUsersService = async ({ page, limit, search } = {}) => {
+  const filter = buildSearchFilter(search, [
+    "CONCAT_WS(' ', first_name, last_name)",
+    "email",
+    "role",
+  ]);
+  const where = toWhere(filter.clause ? [filter.clause] : []);
+  return listPage({
+    page,
+    limit,
+    params: filter.params,
+    countSql: `SELECT COUNT(*) AS total FROM users ${where}`,
+    pageSql: `SELECT user_id, first_name, last_name, email, role, account_status,
           suspended_until, suspension_reason, created_at
    FROM users
-   ORDER BY created_at DESC`,
-    [],
-  );
+   ${where}
+   ORDER BY created_at DESC, user_id DESC`,
+  });
+};
 
 export const updateAdminUserRoleService = async ({
   userId,
@@ -193,34 +239,68 @@ export const updateAdminUserAccountStateService = async ({
   return { userId: parsedId, state, suspendedUntil };
 };
 
-export const listAdminQuestionsService = async () =>
-  safeExecute(
-    `SELECT q.question_id, q.question_hash, q.title, q.content,
+export const listAdminQuestionsService = async ({
+  page,
+  limit,
+  search,
+} = {}) => {
+  const filter = buildSearchFilter(search, [
+    "q.title",
+    "q.content",
+    "CONCAT_WS(' ', u.first_name, u.last_name)",
+  ]);
+  const where = toWhere(filter.clause ? [filter.clause] : []);
+  return listPage({
+    page,
+    limit,
+    params: filter.params,
+    countSql: `SELECT COUNT(*) AS total
+   FROM questions q
+   JOIN users u ON u.user_id = q.user_id
+   ${where}`,
+    pageSql: `SELECT q.question_id, q.question_hash, q.title, q.content,
           q.moderation_status, q.created_at, q.updated_at,
           u.user_id, u.first_name, u.last_name, u.email,
           COUNT(a.answer_id) AS answer_count
    FROM questions q
    JOIN users u ON u.user_id = q.user_id
    LEFT JOIN answers a ON a.question_id = q.question_id
+   ${where}
    GROUP BY q.question_id, q.question_hash, q.title, q.content,
             q.moderation_status, q.created_at, q.updated_at,
             u.user_id, u.first_name, u.last_name, u.email
-   ORDER BY q.created_at DESC`,
-    [],
-  );
+   ORDER BY q.created_at DESC, q.question_id DESC`,
+  });
+};
 
-export const listAdminAnswersService = async () =>
-  safeExecute(
-    `SELECT a.answer_id, a.question_id, a.content, a.moderation_status,
+export const listAdminAnswersService = async ({
+  page,
+  limit,
+  search,
+} = {}) => {
+  const filter = buildSearchFilter(search, [
+    "a.content",
+    "q.title",
+    "CONCAT_WS(' ', u.first_name, u.last_name)",
+  ]);
+  const where = toWhere(filter.clause ? [filter.clause] : []);
+  const from = `FROM answers a
+   JOIN users u ON u.user_id = a.user_id
+   JOIN questions q ON q.question_id = a.question_id
+   ${where}`;
+  return listPage({
+    page,
+    limit,
+    params: filter.params,
+    countSql: `SELECT COUNT(*) AS total ${from}`,
+    pageSql: `SELECT a.answer_id, a.question_id, a.content, a.moderation_status,
           a.created_at, a.updated_at,
           u.user_id, u.first_name, u.last_name, u.email,
           q.question_hash, q.title AS question_title
-   FROM answers a
-   JOIN users u ON u.user_id = a.user_id
-   JOIN questions q ON q.question_id = a.question_id
-   ORDER BY a.created_at DESC`,
-    [],
-  );
+   ${from}
+   ORDER BY a.created_at DESC, a.answer_id DESC`,
+  });
+};
 
 export const moderateQuestionService = async ({
   questionId,
@@ -286,22 +366,42 @@ export const moderateAnswerService = async ({
   return { answerId: Number(answerId), action };
 };
 
-export const listAdminAuditLogsService = async ({ limit = 100 }) => {
+export const listAdminAuditLogsService = async ({ page, limit } = {}) => {
   try {
-    return await safeExecute(
-      `SELECT l.*, u.first_name, u.last_name, u.email
+    return await listPage({
+      page,
+      limit,
+      params: [],
+      countSql: `SELECT COUNT(*) AS total
+       FROM moderation_audit_logs l
+       JOIN users u ON u.user_id = l.actor_id`,
+      pageSql: `SELECT l.*, u.first_name, u.last_name, u.email
        FROM moderation_audit_logs l
        JOIN users u ON u.user_id = l.actor_id
-       ORDER BY l.created_at DESC LIMIT ?`,
-      [Number(limit)],
-    );
+       ORDER BY l.created_at DESC, l.log_id DESC`,
+    });
   } catch (error) {
-    if (isMissingModerationSchema(error)) return [];
+    if (isMissingModerationSchema(error)) {
+      return {
+        data: [],
+        meta: buildPaginationMeta({
+          page: 1,
+          limit: Number(limit) || 10,
+          totalItems: 0,
+        }),
+      };
+    }
     throw error;
   }
 };
 
-export const listAdminReportsService = async ({ status, targetType } = {}) => {
+export const listAdminReportsService = async ({
+  status,
+  targetType,
+  page,
+  limit,
+  search,
+} = {}) => {
   const clauses = [];
   const params = [];
   if (status) {
@@ -316,17 +416,33 @@ export const listAdminReportsService = async ({ status, targetType } = {}) => {
     clauses.push("r.target_type = ?");
     params.push(targetType);
   }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
-  return safeExecute(
-    `SELECT r.*, reporter.first_name AS reporter_first_name, reporter.last_name AS reporter_last_name,
+  const filter = buildSearchFilter(search, [
+    "CONCAT_WS(' ', reporter.first_name, reporter.last_name)",
+    "r.target_type",
+    "r.reason",
+    "r.description",
+  ]);
+  if (filter.clause) {
+    clauses.push(filter.clause);
+    params.push(...filter.params);
+  }
+  const where = toWhere(clauses);
+  return listPage({
+    page,
+    limit,
+    params,
+    countSql: `SELECT COUNT(*) AS total
+     FROM reports r
+     JOIN users reporter ON reporter.user_id = r.reporter_id
+     ${where}`,
+    pageSql: `SELECT r.*, reporter.first_name AS reporter_first_name, reporter.last_name AS reporter_last_name,
             resolver.first_name AS resolver_first_name, resolver.last_name AS resolver_last_name
      FROM reports r
      JOIN users reporter ON reporter.user_id = r.reporter_id
      LEFT JOIN users resolver ON resolver.user_id = r.resolved_by
      ${where}
-     ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.created_at DESC`,
-    params,
-  );
+     ORDER BY CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END, r.created_at DESC, r.report_id DESC`,
+  });
 };
 
 export const resolveAdminReportService = async ({

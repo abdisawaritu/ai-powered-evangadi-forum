@@ -134,7 +134,8 @@ test("list with mine=true filters by the authenticated user and maps authors", a
 
   assert.equal(result.status, 200);
   assert.match(calls[0].sql, /q\.user_id = \?/);
-  assert.deepEqual(calls[0].params, [7]);
+  // The first query counts the feed: the viewer's id (for "yours"), then the filter.
+  assert.deepEqual(calls[0].params, [7, 7]);
   assert.deepEqual(result.body.data, [
     {
       id: 41,
@@ -159,7 +160,7 @@ test("keyword search is passed as a LIKE parameter, not interpolated", async () 
     () => request(`/api/questions?search=${encodeURIComponent("o'reilly")}`),
   );
 
-  assert.deepEqual(calls[0].params, ["%o'reilly%", "%o'reilly%"]);
+  assert.deepEqual(calls[0].params, [7, "%o'reilly%", "%o'reilly%"]);
   assert.doesNotMatch(calls[0].sql, /reilly/);
 });
 

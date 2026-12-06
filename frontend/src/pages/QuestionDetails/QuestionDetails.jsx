@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bold,
@@ -13,10 +13,18 @@ import {
   Flag,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { isAuthoredByUser } from "../../lib/utils";
 import Pagination from "../../components/Pagination/Pagination.jsx";
+import {
+  PAGE_SIZE_OPTIONS,
+  lastPageFor,
+  metaWithoutOneItem,
+  parseLimit,
+  parsePage,
+  withPageParams,
+} from "../../lib/pagination.js";
 import { answerService } from "../../services/answer/answer.service.js";
 import {
   ANSWER_FIT_TIMEOUT_MS,
@@ -28,8 +36,10 @@ import TranslatePost from "../../components/TranslatePost/TranslatePost.jsx";
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const ANSWER_MIN_LENGTH = 20;
-const DEFAULT_ANSWER_PAGE_SIZE = 10;
-const ALLOWED_ANSWER_PAGE_SIZES = [10, 20, 50];
+// The answers page is kept in the address, so a refresh or a shared link
+// opens the same page (e.g. /question/<hash>?answersPage=2&answersLimit=20).
+const ANSWERS_PAGE_KEY = "answersPage";
+const ANSWERS_LIMIT_KEY = "answersLimit";
 
 function getErrorMessage(error, fallback = "Unable to load question details.") {
   return (
@@ -97,8 +107,28 @@ function QuestionDetailsContent({ questionHash }) {
     hash: questionHash,
     status: "loading",
   });
-  const [answersPage, setAnswersPage] = useState(1);
-  const [answersLimit, setAnswersLimit] = useState(DEFAULT_ANSWER_PAGE_SIZE);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const answersPage = parsePage(searchParams.get(ANSWERS_PAGE_KEY));
+  const answersLimit = parseLimit(searchParams.get(ANSWERS_LIMIT_KEY));
+  const answersKey = `${answersPage}:${answersLimit}`;
+  // Bumped to read the answers again when the page itself did not change.
+  const [reloadToken, setReloadToken] = useState(0);
+  // A click on a page adds a history entry; corrections replace the current one.
+  const goToAnswersPage = useCallback(
+    (page, { limit, replace = false } = {}) => {
+      setSearchParams(
+        (current) =>
+          withPageParams(current, {
+            page,
+            limit,
+            pageKey: ANSWERS_PAGE_KEY,
+            limitKey: ANSWERS_LIMIT_KEY,
+          }),
+        { replace },
+      );
+    },
+    [setSearchParams],
+  );
   const [similarState, setSimilarState] = useState({
     hash: questionHash,
     status: "loading",
@@ -147,30 +177,49 @@ function QuestionDetailsContent({ questionHash }) {
             question: response.question,
             answers: response.answers,
             answersMeta: response.answersMeta || null,
+            answersKey,
+            answersError: "",
           });
+          // The server moves a page past the end to the last page.
           const currentPage = Number(
             response?.answersMeta?.currentPage || answersPage,
           );
-          if (currentPage !== answersPage) setAnswersPage(currentPage);
+          if (currentPage !== answersPage) {
+            goToAnswersPage(currentPage, { replace: true });
+          }
         }
       })
       .catch((error) => {
-        if (isCurrentRequest) {
-          setRequestState({
-            hash: questionHash,
-            status: "error",
-            message: getErrorMessage(
-              error,
-              "Unable to load question details. Please try again.",
-            ),
-          });
-        }
+        if (!isCurrentRequest) return;
+        const message = getErrorMessage(
+          error,
+          "Unable to load question details. Please try again.",
+        );
+        // Changing the page must not throw the whole question away: keep what
+        // is on screen and say that the new page could not be loaded.
+        setRequestState((current) =>
+          current.hash === questionHash && current.status === "success"
+            ? {
+                ...current,
+                answersKey,
+                answersError: `Unable to load these answers. ${message}`,
+              }
+            : { hash: questionHash, status: "error", message },
+        );
       });
 
     return () => {
       isCurrentRequest = false;
     };
-  }, [isValidHash, questionHash, answersPage, answersLimit]);
+  }, [
+    isValidHash,
+    questionHash,
+    answersPage,
+    answersLimit,
+    answersKey,
+    reloadToken,
+    goToAnswersPage,
+  ]);
 
   useEffect(() => {
     if (!isValidHash) return undefined;
@@ -346,35 +395,16 @@ function QuestionDetailsContent({ questionHash }) {
       setAnswerDraft("");
       setAnswerSuccess("Your answer was posted successfully.");
 
-      try {
-        const refreshedResponse = await questionService.getQuestionByHash(
-          questionHash,
-          {
-            page: answersPage,
-            limit: answersLimit,
-          },
-        );
-        if (
-          refreshedResponse?.question &&
-          Array.isArray(refreshedResponse.answers)
-        ) {
-          const currentPage = Number(
-            refreshedResponse?.answersMeta?.currentPage || answersPage,
-          );
-          setRequestState({
-            hash: questionHash,
-            status: "success",
-            question: refreshedResponse.question,
-            answers: refreshedResponse.answers,
-            answersMeta: refreshedResponse.answersMeta || null,
-          });
-          if (currentPage !== answersPage) setAnswersPage(currentPage);
-        }
-      } catch {
-        setAnswerSuccess(
-          "Your answer was posted successfully. The displayed answer list may need a refresh.",
-        );
-      }
+      // Answers are listed oldest first, so the new one is on the last page.
+      // Open that page (and read it again) so the answer is visible at once.
+      const answersAfterPost =
+        Number(
+          requestState.answersMeta?.totalItems ?? requestState.answers.length,
+        ) + 1;
+      goToAnswersPage(lastPageFor(answersAfterPost, answersLimit), {
+        replace: true,
+      });
+      setReloadToken((token) => token + 1);
     } catch (error) {
       setAnswerError(
         getErrorMessage(error, "Failed to post answer. Please try again."),
@@ -496,29 +526,46 @@ function QuestionDetailsContent({ questionHash }) {
       return;
     try {
       await answerService.deleteAnswer(answerId);
-
-      const refreshedResponse = await questionService.getQuestionByHash(
-        questionHash,
-        {
-          page: answersPage,
-          limit: answersLimit,
-        },
-      );
-      const currentPage = Number(
-        refreshedResponse?.answersMeta?.currentPage || answersPage,
-      );
-      if (currentPage !== answersPage) setAnswersPage(currentPage);
-      setRequestState({
-        hash: questionHash,
-        status: "success",
-        question: refreshedResponse.question,
-        answers: refreshedResponse.answers,
-        answersMeta: refreshedResponse.answersMeta || null,
-      });
-      setReportMessage("Answer deleted successfully.");
     } catch (error) {
       setReportMessage(getErrorMessage(error, "Unable to delete answer."));
+      return;
     }
+
+    // The answer is gone on the server, so remove it here straight away. If
+    // the list cannot be read again afterwards, the screen is still correct.
+    setRequestState((current) =>
+      current.status === "success"
+        ? {
+            ...current,
+            question: {
+              ...current.question,
+              answerCount: Math.max(
+                0,
+                Number(current.question.answerCount ?? current.answers.length) -
+                  1,
+              ),
+            },
+            answers: current.answers.filter(
+              (answer) => String(answer.id) !== String(answerId),
+            ),
+            answersMeta: metaWithoutOneItem(current.answersMeta),
+          }
+        : current,
+    );
+    setReportMessage("Answer deleted successfully.");
+
+    // Then read the page again; if it is now past the end, step back one page.
+    const answersAfterDelete = Math.max(
+      0,
+      Number(
+        requestState.answersMeta?.totalItems ?? requestState.answers.length,
+      ) - 1,
+    );
+    goToAnswersPage(
+      Math.min(answersPage, lastPageFor(answersAfterDelete, answersLimit)),
+      { replace: true },
+    );
+    setReloadToken((token) => token + 1);
   }
 
   if (!isValidHash) {
@@ -562,7 +609,9 @@ function QuestionDetailsContent({ questionHash }) {
     );
   }
 
-  const { question, answers, answersMeta } = currentState;
+  const { question, answers, answersMeta, answersError } = currentState;
+  // Another page of answers is on its way; the old one stays visible, dimmed.
+  const isAnswersLoading = currentState.answersKey !== answersKey;
   const answerCount = Number(question.answerCount ?? answers.length);
   const authorName = getAuthorName(question.author) || "Community member";
   const isOwnQuestion = isAuthoredByUser({ author: question.author }, user);
@@ -768,7 +817,15 @@ function QuestionDetailsContent({ questionHash }) {
           </div>
         ) : (
           <>
-            <div className={styles.questionDetails__answerList}>
+            {answersError && (
+              <p className={styles.questionDetails__loadError} role="alert">
+                {answersError}
+              </p>
+            )}
+            <div
+              className={styles.questionDetails__answerList}
+              aria-busy={isAnswersLoading}
+            >
               {answers.map((answer) => (
                 <article
                   className={styles.questionDetails__answerCard}
@@ -863,17 +920,12 @@ function QuestionDetailsContent({ questionHash }) {
               totalPages={answersMeta?.totalPages || 0}
               totalItems={answersMeta?.totalItems || 0}
               limit={answersLimit}
-              limitOptions={ALLOWED_ANSWER_PAGE_SIZES}
-              onChange={setAnswersPage}
-              onLimitChange={(nextLimit) => {
-                const safeLimit = ALLOWED_ANSWER_PAGE_SIZES.includes(
-                  Number(nextLimit),
-                )
-                  ? Number(nextLimit)
-                  : DEFAULT_ANSWER_PAGE_SIZE;
-                setAnswersLimit(safeLimit);
-                setAnswersPage(1);
-              }}
+              limitOptions={PAGE_SIZE_OPTIONS}
+              isLoading={isAnswersLoading}
+              onChange={(nextPage) => goToAnswersPage(nextPage)}
+              onLimitChange={(nextLimit) =>
+                goToAnswersPage(1, { limit: parseLimit(nextLimit) })
+              }
             />
           </>
         )}

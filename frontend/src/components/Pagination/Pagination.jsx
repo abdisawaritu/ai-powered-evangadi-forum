@@ -1,3 +1,4 @@
+import { PAGE_SIZE_OPTIONS, visibleControls } from "../../lib/pagination.js";
 import styles from "./Pagination.module.css";
 
 function getPageItems(currentPage, totalPages) {
@@ -22,27 +23,40 @@ export default function Pagination({
   totalPages = 0,
   totalItems = 0,
   limit = 10,
-  limitOptions = [10, 20, 50],
+  limitOptions = PAGE_SIZE_OPTIONS,
   isLoading = false,
   onChange,
   onLimitChange,
 }) {
-  const shouldShowPages = Boolean(totalPages && totalPages > 1);
-  const showLimitControl =
-    Array.isArray(limitOptions) && limitOptions.length > 0 && !!onLimitChange;
+  const {
+    showPages: shouldShowPages,
+    showLimit: showLimitControl,
+    visible,
+  } = visibleControls({
+    totalItems,
+    totalPages,
+    limitOptions,
+    canChangeLimit: !!onLimitChange,
+  });
 
-  if (!shouldShowPages && !showLimitControl) return null;
+  // No results, or everything fits on one page: nothing to control.
+  if (!visible) return null;
 
   const pages = shouldShowPages ? getPageItems(currentPage, totalPages) : [];
   const safeCurrentPage = Math.max(1, currentPage || 1);
   const safeTotalPages = Math.max(1, totalPages || 1);
 
   return (
-    <nav className={styles.pagination} aria-label="Pagination">
+    <nav
+      className={styles.pagination}
+      aria-label="Pagination"
+      aria-busy={isLoading}
+    >
       <div className={styles.leftGroup}>
-        <p className={styles.summary}>
-          Page {safeCurrentPage} of {safeTotalPages}
-          {totalItems > 0 ? ` · ${totalItems} total` : ""}
+        <p className={styles.summary} role="status">
+          {isLoading
+            ? "Loading…"
+            : `Page ${safeCurrentPage} of ${safeTotalPages} · ${totalItems} total`}
         </p>
 
         {showLimitControl && (

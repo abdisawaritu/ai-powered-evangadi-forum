@@ -1,40 +1,9 @@
 import { safeExecute } from "../../../../db/config.js";
 import { BadRequestError, NotFoundError } from "../../../utils/errors/index.js";
-
-const DEFAULT_PAGE = 1;
-const DEFAULT_LIMIT = 10;
-const ALLOWED_LIMITS = new Set([10, 20, 50]);
-
-const normalizePagination = ({ page, limit }) => {
-  const parsedPage = Number.parseInt(page, 10);
-  const parsedLimit = Number.parseInt(limit, 10);
-
-  return {
-    page:
-      Number.isInteger(parsedPage) && parsedPage > 0
-        ? parsedPage
-        : DEFAULT_PAGE,
-    limit:
-      Number.isInteger(parsedLimit) && ALLOWED_LIMITS.has(parsedLimit)
-        ? parsedLimit
-        : DEFAULT_LIMIT,
-  };
-};
-
-const buildPaginationMeta = ({ page, limit, totalItems }) => {
-  const totalPages = totalItems > 0 ? Math.ceil(totalItems / limit) : 0;
-  const currentPage =
-    totalPages > 0 ? Math.min(Math.max(page, 1), totalPages) : DEFAULT_PAGE;
-
-  return {
-    currentPage,
-    limit,
-    totalItems,
-    totalPages,
-    hasNextPage: currentPage < totalPages,
-    hasPreviousPage: currentPage > 1,
-  };
-};
+import {
+  buildPaginationMeta,
+  normalizePagination,
+} from "../../../utils/pagination.js";
 
 const mapAnswer = (row) => ({
   id: row.id,

@@ -1,5 +1,6 @@
 import { body, query, param } from "express-validator";
 import { validationErrorHandler } from "../../../middleware/validation-handler.js";
+import { paginationQueryRules } from "../../../utils/pagination.js";
 
 export const createQuestionValidation = [
   body("title")
@@ -20,16 +21,7 @@ export const createQuestionValidation = [
 export const getQuestionsValidation = [
   query("search").optional().isString(),
   query("mine").optional(),
-  query("page")
-    .optional()
-    .isInt({ min: 1 })
-    .withMessage("page must be a positive integer")
-    .toInt(),
-  query("limit")
-    .optional()
-    .isIn(["10", "20", "50"])
-    .withMessage("limit must be one of 10, 20, or 50")
-    .toInt(),
+  ...paginationQueryRules(),
   validationErrorHandler,
 ];
 
@@ -37,16 +29,7 @@ export const getSingleQuestionValidation = [
   param("questionHash")
     .matches(/^[a-f0-9]{16}$/)
     .withMessage("Invalid question hash format"),
-  query("page")
-    .optional()
-    .isInt({ min: 1 })
-    .withMessage("page must be a positive integer")
-    .toInt(),
-  query("limit")
-    .optional()
-    .isIn(["10", "20", "50"])
-    .withMessage("limit must be one of 10, 20, or 50")
-    .toInt(),
+  ...paginationQueryRules(),
   validationErrorHandler,
 ];
 
@@ -65,16 +48,7 @@ export const searchQuestionsSemanticValidation = [
     .optional()
     .isFloat({ min: 0, max: 1 })
     .withMessage("threshold must be between 0 and 1"),
-  query("page")
-    .optional()
-    .isInt({ min: 1 })
-    .withMessage("page must be a positive integer")
-    .toInt(),
-  query("limit")
-    .optional()
-    .isIn(["10", "20", "50"])
-    .withMessage("limit must be one of 10, 20, or 50")
-    .toInt(),
+  ...paginationQueryRules(),
   validationErrorHandler,
 ];
 
