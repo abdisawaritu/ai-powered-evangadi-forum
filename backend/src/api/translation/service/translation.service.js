@@ -15,42 +15,6 @@ const LANGUAGES = {
 export function isSupportedLanguage(language) {
   return Object.hasOwn(LANGUAGES, language);
 }
-
-// export async function translateText(text, targetLanguage) {
-//   const languageName = LANGUAGES[targetLanguage];
-
-//   if (!languageName) {
-//     throw new Error("Unsupported target language");
-//   }
-
-//   const prompt = `
-// Translate the forum post below into ${languageName}.
-
-// Rules:
-// - Translate the natural-language text only.
-// - Keep programming code, inline code, URLs, and Markdown structure unchanged.
-// - Keep technical identifiers and variable names unchanged.
-// - Do not add explanations or commentary.
-// - Return only the translated post.
-
-// Forum post:
-// ${text}
-// `.trim();
-
-//   const response = await ai.models.generateContent({
-//     model,
-//     contents: prompt,
-//   });
-
-//   const translatedText = response.text?.trim();
-
-//   if (!translatedText) {
-//     throw new Error("The translation provider returned an empty response");
-//   }
-
-//   return translatedText;
-// }
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function isTemporaryProviderError(error) {
@@ -137,4 +101,39 @@ ${text}
       return await generateTranslation(fallbackModel, prompt, signal);
     }
   }
+}
+
+export async function translateTexts(texts, targetLanguage) {
+  const languageName = LANGUAGES[targetLanguage];
+  if (!languageName) throw new Error("Unsupported target language");
+
+  const prompt = `Translate each string in this JSON array into ${languageName}. Keep the same number and order of items. Preserve code, URLs, and technical identifiers. Return only a valid JSON array of translated strings, with no markdown fences.\n\n${JSON.stringify(texts)}`;
+  const primaryModel = process.env.GEMINI_TEXT_MODEL || "gemini-3.8-flash";
+  const fallbackModel = "gemini-3.6-flash";
+
+  let response;
+  try {
+    response = await generateTranslation(primaryModel, prompt);
+  } catch (error) {
+    if (!isTemporaryProviderError(error)) throw error;
+    await sleep(700);
+    try {
+      response = await generateTranslation(primaryModel, prompt);
+    } catch (retryError) {
+      if (!isTemporaryProviderError(retryError)) throw retryError;
+      response = await generateTranslation(fallbackModel, prompt);
+    }
+  }
+
+  const translated = JSON.parse(
+    response.replace(/^```(?:json)?\s*|\s*```$/g, ""),
+  );
+  if (
+    !Array.isArray(translated) ||
+    translated.length !== texts.length ||
+    translated.some((item) => typeof item !== "string")
+  ) {
+    throw new Error("Translation provider returned an invalid batch");
+  }
+  return translated;
 }

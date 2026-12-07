@@ -16,11 +16,13 @@ import PostQuestion from "./pages/PostQuestion/PostQuestion";
 import QuestionDetails from "./pages/QuestionDetails/QuestionDetails";
 import RagDocuments from "./pages/RagDocuments/RagDocuments";
 import Admin from "./pages/Admin/Admin";
+import SiteTranslator from "./components/SiteTranslator/SiteTranslator.jsx";
 
 function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <SiteTranslator />
         <Routes>
           {/* Public routes */}
           <Route path="/" element={<Landing />} />
