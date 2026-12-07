@@ -120,3 +120,19 @@ SELECT COUNT(*) AS users, SUM(email_verified_at IS NOT NULL) AS verified FROM us
 ```
 
 To undo it (only if no code depends on it yet): drop `auth_tokens`, then drop the two `users` columns.
+
+## Moderation report and audit hardening
+
+Existing databases must apply:
+
+```text
+backend/db/migrations/008_admin_moderation_hardening.sql
+backend/db/migrations/009_audit_append_only.sql
+```
+
+The first migration adds report review lifecycle columns and moderation indexes. The second adds database triggers that reject updates and deletions of moderation audit records, preserving append-only audit history.
+
+```bash
+mysql -u <user> -p <database> < backend/db/migrations/008_admin_moderation_hardening.sql
+mysql -u <user> -p <database> < backend/db/migrations/009_audit_append_only.sql
+```

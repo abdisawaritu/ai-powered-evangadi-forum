@@ -13,17 +13,26 @@ import {
   resolveAdminReportService,
   deleteAdminQuestionService,
   deleteAdminAnswerService,
+  getAdminUserDetailService,
 } from "../service/admin.service.js";
 
 const listOptions = (req) => ({
   page: req.query.page,
   limit: req.query.limit,
   search: req.query.search,
+  role: req.query.role,
+  status: req.query.status,
+  actionType: req.query.actionType,
+  targetType: req.query.targetType,
+  actorId: req.query.actorId,
 });
 
 export const getAdminOverviewController = async (req, res, next) => {
   try {
-    const data = await getAdminOverviewService();
+    const data = await getAdminOverviewService({
+      actorRole: req.user.role,
+      actorId: req.user.id,
+    });
     res.status(StatusCodes.OK).json({ success: true, data });
   } catch (error) {
     next(error);
@@ -32,7 +41,10 @@ export const getAdminOverviewController = async (req, res, next) => {
 
 export const listAdminUsersController = async (req, res, next) => {
   try {
-    const { data, meta } = await listAdminUsersService(listOptions(req));
+    const { data, meta } = await listAdminUsersService({
+      ...listOptions(req),
+      state: req.query.state,
+    });
     res.status(StatusCodes.OK).json({ success: true, data, meta });
   } catch (error) {
     next(error);
@@ -126,7 +138,6 @@ export const listAdminReportsController = async (req, res, next) => {
   try {
     const { data, meta } = await listAdminReportsService({
       ...listOptions(req),
-      status: req.query.status,
       targetType: req.query.targetType,
     });
     res.status(StatusCodes.OK).json({ success: true, data, meta });
@@ -153,7 +164,12 @@ export const resolveAdminReportController = async (req, res, next) => {
 
 export const deleteAdminQuestionController = async (req, res, next) => {
   try {
-    const data = await deleteAdminQuestionService(req.params.questionId);
+    const data = await deleteAdminQuestionService({
+      questionId: req.params.questionId,
+      actorId: req.user.id,
+      confirmation: req.body?.confirmation,
+      note: req.body?.note,
+    });
     res.status(StatusCodes.OK).json({ success: true, data });
   } catch (error) {
     next(error);
@@ -162,7 +178,21 @@ export const deleteAdminQuestionController = async (req, res, next) => {
 
 export const deleteAdminAnswerController = async (req, res, next) => {
   try {
-    const data = await deleteAdminAnswerService(req.params.answerId);
+    const data = await deleteAdminAnswerService({
+      answerId: req.params.answerId,
+      actorId: req.user.id,
+      confirmation: req.body?.confirmation,
+      note: req.body?.note,
+    });
+    res.status(StatusCodes.OK).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAdminUserDetailController = async (req, res, next) => {
+  try {
+    const data = await getAdminUserDetailService({ userId: req.params.userId });
     res.status(StatusCodes.OK).json({ success: true, data });
   } catch (error) {
     next(error);

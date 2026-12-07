@@ -10,6 +10,11 @@ import {
   moderationValidation,
   positiveIdValidation,
   adminListValidation,
+  reportReviewValidation,
+  reportListValidation,
+  adminUserListValidation,
+  permanentDeleteValidation,
+  auditLogListValidation,
 } from "../validations/admin.validation.js";
 import {
   getAdminOverviewController,
@@ -25,16 +30,17 @@ import {
   resolveAdminReportController,
   deleteAdminQuestionController,
   deleteAdminAnswerController,
+  getAdminUserDetailController,
 } from "../controller/admin.controller.js";
 
 const router = express.Router();
 router.use(authenticateUser);
 
-router.get("/overview", authorizeAdmin, getAdminOverviewController);
+router.get("/overview", authorizeModeratorOrAdmin, getAdminOverviewController);
 router.get(
   "/users",
   authorizeAdmin,
-  adminListValidation,
+  adminUserListValidation,
   listAdminUsersController,
 );
 router.patch(
@@ -48,6 +54,12 @@ router.patch(
   accountStateValidation,
   authorizeAdmin,
   updateAdminUserAccountStateController,
+);
+router.get(
+  "/users/:userId",
+  positiveIdValidation,
+  authorizeAdmin,
+  getAdminUserDetailController,
 );
 
 router.get(
@@ -79,31 +91,33 @@ router.patch(
 router.get(
   "/audit-logs",
   authorizeModeratorOrAdmin,
-  adminListValidation,
+  auditLogListValidation,
   listAdminAuditLogsController,
 );
 router.get(
   "/reports",
   authorizeModeratorOrAdmin,
-  adminListValidation,
+  reportListValidation,
   listAdminReportsController,
 );
 router.patch(
   "/reports/:reportId/review",
-  positiveIdValidation,
   authorizeModeratorOrAdmin,
+  reportReviewValidation,
   resolveAdminReportController,
 );
 router.delete(
   "/questions/:questionId",
   positiveIdValidation,
-  authorizeModeratorOrAdmin,
+  permanentDeleteValidation,
+  authorizeAdmin,
   deleteAdminQuestionController,
 );
 router.delete(
   "/answers/:answerId",
   positiveIdValidation,
-  authorizeModeratorOrAdmin,
+  permanentDeleteValidation,
+  authorizeAdmin,
   deleteAdminAnswerController,
 );
 

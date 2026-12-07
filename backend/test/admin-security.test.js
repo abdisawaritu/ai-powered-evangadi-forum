@@ -21,8 +21,10 @@ const server = app.listen(0, "127.0.0.1");
 await new Promise((resolve) => server.once("listening", resolve));
 
 const originalExecute = db.execute;
+const originalGetConnection = db.getConnection;
 after(async () => {
   db.execute = originalExecute;
+  db.getConnection = originalGetConnection;
   await new Promise((resolve) => server.close(resolve));
   await db.end();
 });
@@ -74,7 +76,7 @@ const fakeExecute = async (rawSql, params = []) => {
   if (/^(INSERT|UPDATE|DELETE)/.test(sql)) {
     writes.push({ sql, params });
     // Apply account status changes so later requests see them.
-    if (/^UPDATE users SET account_status ?= ?\?/.test(sql)) {
+    if (/^UPDATE users SET account_status\s*=\s*\?/i.test(sql)) {
       const [status, until, , id] = params;
       Object.assign(users.get(id), {
         account_status: status,
@@ -87,7 +89,9 @@ const fakeExecute = async (rawSql, params = []) => {
 
   if (
     sql.startsWith("SELECT user_id FROM users WHERE user_id = ?") ||
-    sql.startsWith("SELECT account_status, suspended_until, email_verified_at, token_version FROM users") ||
+    sql.startsWith(
+      "SELECT account_status, suspended_until, email_verified_at, token_version FROM users",
+    ) ||
     sql.startsWith("SELECT role, account_status FROM users") ||
     sql.startsWith("SELECT user_id, role, account_status FROM users") ||
     sql.startsWith("SELECT user_id, first_name, last_name, email, role")
@@ -104,10 +108,39 @@ const fakeExecute = async (rawSql, params = []) => {
   if (sql.startsWith("SELECT answer_id FROM answers")) {
     return [Number(params[0]) === 5 ? [{ answer_id: 5 }] : []];
   }
+  if (
+    sql.startsWith(
+      "SELECT answer_id, moderation_status, is_deleted FROM answers",
+    )
+  ) {
+    return [
+      Number(params[0]) === 5
+        ? [{ answer_id: 5, moderation_status: "visible", is_deleted: 0 }]
+        : [],
+    ];
+  }
+  if (
+    sql.includes(
+      "COUNT(*) AS total FROM users WHERE role='admin' AND account_status='active'",
+    )
+  ) {
+    const total = [...users.values()].filter(
+      (user) => user.role === "admin" && user.account_status === "active",
+    ).length;
+    return [[{ total }]];
+  }
   throw new Error(`Unexpected SQL in test: ${sql}`);
 };
 
 beforeEach(() => {
+  db.execute = fakeExecute;
+  db.getConnection = async () => ({
+    beginTransaction: async () => {},
+    execute: fakeExecute,
+    commit: async () => {},
+    rollback: async () => {},
+    release: () => {},
+  });
   users = new Map([
     [ADMIN, account(ADMIN, "admin")],
     [MODERATOR, account(MODERATOR, "moderator")],
@@ -117,7 +150,6 @@ beforeEach(() => {
   reports = new Map([[1, userReport(ADMIN)]]);
   queries = [];
   writes = [];
-  db.execute = fakeExecute;
 });
 
 // A token as it would have been issued while the account was still active.
@@ -166,7 +198,7 @@ const ADMIN_PROTECTED = {
 test("moderator cannot ban or suspend an administrator through report review", async () => {
   for (const [action, extra] of [
     ["ban", {}],
-    ["suspend", { suspensionDays: 7 }],
+    ["suspend", { suspensionDays: 7, note: "Policy violation" }],
   ]) {
     const res = await review(MODERATOR, action, extra);
     assert.equal(res.status, 403, action);
@@ -232,7 +264,10 @@ test("moderator can still ban or suspend a regular user", async () => {
   ]) {
     users.get(USER).account_status = "active";
     reports.set(1, userReport(USER));
-    const res = await review(MODERATOR, action, { suspensionDays: 7 });
+    const res = await review(MODERATOR, action, {
+      suspensionDays: 7,
+      note: "Repeated policy violations",
+    });
     assert.equal(res.status, 200, action);
     assert.equal(users.get(USER).account_status, expected);
   }
@@ -240,7 +275,7 @@ test("moderator can still ban or suspend a regular user", async () => {
 
 test("administrator keeps both ways of moderating accounts", async () => {
   const viaReport = await review(OTHER_ADMIN, "ban");
-  assert.equal(viaReport.status, 200);
+  assert.equal(viaReport.status, 200, JSON.stringify(viaReport.body));
   assert.equal(users.get(ADMIN).account_status, "banned");
 
   const reactivate = await setAccountState(OTHER_ADMIN, ADMIN, {
@@ -253,6 +288,7 @@ test("administrator keeps both ways of moderating accounts", async () => {
     const suspend = await setAccountState(ADMIN, target, {
       state: "suspended",
       suspensionDays: 3,
+      reason: "Policy violation",
     });
     assert.equal(suspend.status, 200);
     assert.equal(users.get(target).account_status, "suspended");
@@ -291,7 +327,7 @@ test("answer moderation succeeds and records the acting moderator", async () => 
       assert.deepEqual(res.body.data, { answerId: 5, action });
 
       const update = writes.find((w) => w.sql.startsWith("UPDATE answers"));
-      assert.deepEqual(update.params, [action, actor, action, action, "5"]);
+      assert.deepEqual(update.params, [action, actor, action, action, 5]);
 
       const audit = writes.find((w) =>
         w.sql.startsWith("INSERT INTO moderation_audit_logs"),
@@ -299,7 +335,7 @@ test("answer moderation succeeds and records the acting moderator", async () => 
       assert.deepEqual(audit.params.slice(0, 4), [
         actor,
         "answer",
-        "5",
+        5,
         `answer_${action}`,
       ]);
     }

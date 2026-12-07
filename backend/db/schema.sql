@@ -180,15 +180,19 @@ CREATE TABLE `reports` (
     `target_id` INT NOT NULL,
     `reason` ENUM('spam','harassment','inappropriate','incorrect','duplicate','other') NOT NULL,
     `description` TEXT NULL,
-    `status` ENUM('pending','resolved','dismissed') NOT NULL DEFAULT 'pending',
+    `status` ENUM('pending','under_review','resolved','dismissed') NOT NULL DEFAULT 'pending',
+    `under_review_by` INT NULL,
+    `under_review_at` TIMESTAMP NULL,
     `resolved_by` INT NULL,
     `resolved_at` TIMESTAMP NULL,
     `resolution_action` ENUM('none','hide','delete','suspend','ban') NOT NULL DEFAULT 'none',
     `resolution_note` VARCHAR(500) NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (`reporter_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    FOREIGN KEY (`under_review_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
     FOREIGN KEY (`resolved_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
     INDEX `idx_reports_status_created` (`status`, `created_at`),
+    INDEX `idx_reports_target_status` (`target_type`, `target_id`, `status`),
     UNIQUE KEY `uniq_reporter_target` (`reporter_id`, `target_type`, `target_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -241,5 +245,15 @@ CREATE TABLE `auth_tokens` (
     INDEX `idx_auth_tokens_user_purpose` (`user_id`, `purpose`, `used_at`),
     INDEX `idx_auth_tokens_expires` (`expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TRIGGER trg_moderation_audit_no_update
+BEFORE UPDATE ON moderation_audit_logs
+FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Moderation audit records are append-only';
+
+CREATE TRIGGER trg_moderation_audit_no_delete
+BEFORE DELETE ON moderation_audit_logs
+FOR EACH ROW
+SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Moderation audit records are append-only';
 
 SET FOREIGN_KEY_CHECKS = 1;
