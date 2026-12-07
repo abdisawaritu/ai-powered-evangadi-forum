@@ -25,6 +25,7 @@
     - [Postman](#postman)
   - [Known Limitations and Pending Work](#known-limitations-and-pending-work)
   - [Future Development](#future-development)
+  - [Answer Commenting Guide](#answer-commenting-guide)
 
 ## Project Overview
 
@@ -387,3 +388,14 @@ Milestone 3 is planned, but the repository does not define its detailed scope.
 No Milestone 3 functionality is claimed as implemented here. Confirm its
 requirements before treating the placeholder RAG page or schema tables as
 finished features.
+
+## Answer Commenting Guide
+
+Answer commenting is not implemented in the current application. The answer
+flows stop at creating, reading, updating, and deleting an answer.
+
+For a development plan that matches this codebase, read:
+
+- [ANSWER_COMMENTS_README.md](./ANSWER_COMMENTS_README.md)
+- [Backend README](./backend/README.md)
+- [Frontend README](./frontend/README.md)

@@ -22,6 +22,7 @@ import {
 } from "../../services/question/question.service.js";
 import styles from "./QuestionDetails.module.css";
 
+import AnswerCard from "./AnswerCard.jsx";
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const ANSWER_MIN_LENGTH = 20;
 
@@ -570,30 +571,7 @@ function QuestionDetailsContent({ questionHash }) {
         ) : (
           <div className={styles.questionDetails__answerList}>
             {answers.map((answer) => (
-              <article
-                className={styles.questionDetails__answerCard}
-                key={answer.id}
-              >
-                <header className={styles.questionDetails__author}>
-                  <span
-                    className={`${styles.questionDetails__avatar} ${styles["questionDetails__avatar--answer"]}`}
-                    aria-hidden
-                  >
-                    {getInitials(answer.author) || "?"}
-                  </span>
-                  <span className={styles.questionDetails__authorInfo}>
-                    <span className={styles.questionDetails__authorName}>
-                      {getAuthorName(answer.author) || "Community member"}
-                    </span>
-                    <span className={styles.questionDetails__date}>
-                      {formatDate(answer.createdAt)}
-                    </span>
-                  </span>
-                </header>
-                <div className={styles.questionDetails__content}>
-                  <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
-                </div>
-              </article>
+              <AnswerCard answer={answer} key={answer.id} />
             ))}
           </div>
         )}
