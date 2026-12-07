@@ -50,12 +50,16 @@ const withDatabase = async (execute, action) => {
   }
 };
 
+// The router is mounted at /api/answers above, so every path in these tests is
+// relative to it (for example "/42/comments").
+const ANSWERS_BASE = "/api/answers";
+
 const request = async (
   path,
   { method = "GET", body, auth = true, userId = 7 } = {},
 ) => {
   const response = await fetch(
-    `http://127.0.0.1:${server.address().port}${path}`,
+    `http://127.0.0.1:${server.address().port}${ANSWERS_BASE}${path}`,
     {
       method,
       headers: {
@@ -105,8 +109,9 @@ test("lists only comments for the requested visible answer", async () => {
   });
   assert.equal(result.second.status, 200);
   assert.deepEqual(result.second.body.data, []);
-  assert.deepEqual(calls[1].params, ["42"]);
-  assert.deepEqual(calls[3].params, ["43"]);
+  // The validator converts route IDs with .toInt(), so the SQL gets numbers.
+  assert.deepEqual(calls[1].params, [42]);
+  assert.deepEqual(calls[3].params, [43]);
 });
 
 test("does not list comments for a hidden or deleted answer", async () => {
@@ -139,7 +144,7 @@ test("creates a comment using the authenticated user, not a supplied user_id", a
 
   assert.equal(result.status, 201);
   assert.equal(result.body.data.author.id, 7);
-  assert.deepEqual(calls[0].params, [7, comment.content, "42"]);
+  assert.deepEqual(calls[0].params, [7, comment.content, 42]);
 });
 
 test("edits an owned comment and rejects another user's comment", async () => {
@@ -149,7 +154,7 @@ test("edits an owned comment and rejects another user's comment", async () => {
     if (sql.startsWith("SELECT c.comment_id")) return [[{ user_id: 7 }], undefined];
     if (sql.startsWith("UPDATE answer_comments")) {
       updateReached = true;
-      assert.deepEqual(params, [updated.content, "42", "91", 7]);
+      assert.deepEqual(params, [updated.content, 42, 91, 7]);
       return [{ affectedRows: 1 }, undefined];
     }
     assert.match(sql, /FROM answer_comments c/);

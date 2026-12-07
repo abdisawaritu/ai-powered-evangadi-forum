@@ -29,9 +29,20 @@ function authorName(author) {
 export default function AnswerComments({ answerId }) {
   const { user } = useAuth();
   const [comments, setComments] = useState([]);
-  const [loadState, setLoadState] = useState("loading");
-  const [loadError, setLoadError] = useState("");
   const [refreshToken, setRefreshToken] = useState(0);
+  // The outcome of the last finished load, tagged with the request it answers.
+  // While a newer request (another answer or a retry) is in flight its key no
+  // longer matches, so the state reads as "loading" without setting state in
+  // the effect.
+  const requestKey = `${answerId}:${refreshToken}`;
+  const [loadResult, setLoadResult] = useState({
+    key: null,
+    status: "loading",
+    error: "",
+  });
+  const loadState =
+    loadResult.key === requestKey ? loadResult.status : "loading";
+  const loadError = loadState === "error" ? loadResult.error : "";
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -42,8 +53,6 @@ export default function AnswerComments({ answerId }) {
 
   useEffect(() => {
     let active = true;
-    setLoadState("loading");
-    setLoadError("");
     answerCommentService
       .getAnswerComments(answerId)
       .then((result) => {
@@ -52,17 +61,20 @@ export default function AnswerComments({ answerId }) {
         }
         if (!active) return;
         setComments(result);
-        setLoadState("success");
+        setLoadResult({ key: requestKey, status: "success", error: "" });
       })
       .catch((requestError) => {
         if (!active) return;
-        setLoadError(errorMessage(requestError, "Unable to load comments."));
-        setLoadState("error");
+        setLoadResult({
+          key: requestKey,
+          status: "error",
+          error: errorMessage(requestError, "Unable to load comments."),
+        });
       });
     return () => {
       active = false;
     };
-  }, [answerId, refreshToken]);
+  }, [answerId, requestKey]);
 
   async function submitComment(event) {
     event.preventDefault();
@@ -81,7 +93,7 @@ export default function AnswerComments({ answerId }) {
       );
       setComments((current) => [...current, created]);
       setDraft("");
-      setLoadState("success");
+      setLoadResult({ key: requestKey, status: "success", error: "" });
     } catch (requestError) {
       setError(errorMessage(requestError, "Unable to post comment."));
     } finally {

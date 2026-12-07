@@ -743,7 +743,6 @@ function QuestionDetailsContent({ questionHash }) {
               </span>
             )}
           </footer>
-          <AnswerComments answerId={answer.id} />
         </article>
 
         <aside
@@ -918,6 +917,7 @@ function QuestionDetailsContent({ questionHash }) {
                         </>
                       )}
                   </footer>
+                  <AnswerComments answerId={answer.id} />
                 </article>
               ))}
             </div>
