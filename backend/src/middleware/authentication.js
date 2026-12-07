@@ -1,5 +1,9 @@
 import jwt from "jsonwebtoken";
-import { UnauthenticatedError } from "../utils/errors/index.js";
+import {
+  ERROR_CODES,
+  ForbiddenError,
+  UnauthenticatedError,
+} from "../utils/errors/index.js";
 import { safeExecute } from "../../db/config.js";
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -41,7 +45,7 @@ export const authenticateUser = async (req, res, next) => {
     // A failed lookup falls through to a 500: never let the request pass, and
     // do not answer 401, which would sign every client out.
     const [account] = await safeExecute(
-      "SELECT account_status, suspended_until FROM users WHERE user_id = ? LIMIT 1",
+      "SELECT account_status, suspended_until, email_verified_at, token_version FROM users WHERE user_id = ? LIMIT 1",
       [payload.id ?? null],
     );
     if (!account) {
@@ -50,6 +54,26 @@ export const authenticateUser = async (req, res, next) => {
     const restriction = getAccountRestriction(account);
     if (restriction) {
       return next(new UnauthenticatedError(restriction));
+    }
+
+    // A password reset raises token_version, which ends every session signed
+    // before it. A token signed before this feature has no claim: version 0.
+    if (Number(payload.tokenVersion ?? 0) !== Number(account.token_version ?? 0)) {
+      return next(
+        new UnauthenticatedError("Your session has ended. Please sign in again."),
+      );
+    }
+
+    // Login already refuses unverified accounts; this keeps the rule true for
+    // any token that outlives a change to the account. 403, never 401 (which
+    // would sign the browser out).
+    if (!account.email_verified_at) {
+      return next(
+        new ForbiddenError(
+          "Please verify your email address to use this feature.",
+          ERROR_CODES.EMAIL_NOT_VERIFIED,
+        ),
+      );
     }
 
     req.user = {
@@ -63,7 +87,9 @@ export const authenticateUser = async (req, res, next) => {
 
     next();
   } catch (error) {
-    if (error instanceof UnauthenticatedError) return next(error);
+    if (error instanceof UnauthenticatedError || error instanceof ForbiddenError) {
+      return next(error);
+    }
     if (
       error?.name === "JsonWebTokenError" ||
       error?.name === "TokenExpiredError"

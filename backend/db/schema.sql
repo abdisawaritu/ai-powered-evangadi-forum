@@ -18,6 +18,8 @@ CREATE TABLE `users` (
     `account_status` ENUM('active', 'suspended', 'banned') NOT NULL DEFAULT 'active',
     `suspended_until` TIMESTAMP NULL,
     `suspension_reason` VARCHAR(255) NULL,
+    `email_verified_at` TIMESTAMP NULL DEFAULT NULL, -- NULL = address not verified yet
+    `token_version` INT NOT NULL DEFAULT 0, -- bumped on password reset to end old sessions
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CHECK (`email` = LOWER(`email`)),
@@ -99,6 +101,26 @@ CREATE TABLE `answers` (
     INDEX `idx_answers_question_id` (`question_id`),
     INDEX `idx_answers_user_id` (`user_id`),
     INDEX `idx_answers_created_at` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 5. Answer comments
+-- -----------------------------------------------------------------------------
+CREATE TABLE `answer_comments` (
+    `comment_id` INT AUTO_INCREMENT PRIMARY KEY,
+    `answer_id` INT NOT NULL,
+    `user_id` INT NOT NULL,
+    `content` TEXT NOT NULL,
+    `is_deleted` TINYINT(1) NOT NULL DEFAULT 0,
+    `deleted_at` TIMESTAMP NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (`answer_id`) REFERENCES `answers`(`answer_id`) ON DELETE CASCADE,
+    FOREIGN KEY (`user_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    INDEX `idx_answer_comments_answer_id` (`answer_id`),
+    INDEX `idx_answer_comments_user_id` (`user_id`),
+    INDEX `idx_answer_comments_created_at` (`created_at`),
+    INDEX `idx_answer_comments_deleted` (`is_deleted`, `deleted_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------
@@ -217,6 +239,27 @@ CREATE TABLE `chat_messages` (
     FOREIGN KEY (`session_id`) REFERENCES `chat_sessions`(`session_id`) ON DELETE CASCADE,
     FOREIGN KEY (`user_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
     INDEX `idx_chat_messages_session_created` (`session_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 9. Email-link tokens (email verification and password reset)
+-- Only the SHA-256 hash of a token is stored. Tokens are single-use and expire.
+-- expires_at has an explicit default because a bare TIMESTAMP NOT NULL silently
+-- gets ON UPDATE CURRENT_TIMESTAMP on MySQL 5.7; the application always sets it.
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `auth_tokens`;
+CREATE TABLE `auth_tokens` (
+    `token_id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `user_id` INT NOT NULL,
+    `purpose` ENUM('verify_email', 'reset_password') NOT NULL,
+    `token_hash` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    `expires_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `used_at` TIMESTAMP NULL DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (`user_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    UNIQUE KEY `uniq_auth_tokens_hash` (`token_hash`),
+    INDEX `idx_auth_tokens_user_purpose` (`user_id`, `purpose`, `used_at`),
+    INDEX `idx_auth_tokens_expires` (`expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

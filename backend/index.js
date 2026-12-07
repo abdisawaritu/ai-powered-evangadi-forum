@@ -3,12 +3,20 @@ import { db } from './db/config.js';
 import { mainRouter } from './src/api/routes.js';
 import { errorHandler } from './src/middleware/error-handler.js';
 import cors from 'cors';
+import { parseTrustProxy } from './src/utils/trust-proxy.js';
 
 const app = express();
 const port = process.env.PORT || 3777;
 
+// Off unless TRUST_PROXY says the app sits behind a proxy (see trust-proxy.js);
+// the public auth rate limits count requests per `req.ip`.
+const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+if (trustProxy !== false) app.set('trust proxy', trustProxy);
+
 // Middleware
-app.use(cors());
+// Retry-After is not readable by the browser unless exposed; the frontend uses it
+// to tell people how long to wait after a rate-limit (429) answer.
+app.use(cors({ exposedHeaders: ['Retry-After'] }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

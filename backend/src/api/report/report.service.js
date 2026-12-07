@@ -29,17 +29,25 @@ export const createReportService = async ({
     throw new BadRequestError("You cannot report yourself");
 
   const lookup = {
-    question: ["questions", "question_id"],
-    answer: ["answers", "answer_id"],
-    user: ["users", "user_id"],
+    question: ["questions", "question_id", "user_id"],
+    answer: ["answers", "answer_id", "user_id"],
+    user: ["users", "user_id", null],
   }[targetType];
 
-  const [table, key] = lookup;
+  const [table, key, ownerKey] = lookup;
+  const selectColumns = ownerKey ? `${key}, ${ownerKey}` : key;
   const targets = await safeExecute(
-    `SELECT ${key} FROM ${table} WHERE ${key} = ? LIMIT 1`,
+    `SELECT ${selectColumns} FROM ${table} WHERE ${key} = ? LIMIT 1`,
     [parsedTargetId],
   );
   if (!targets.length) throw new NotFoundError("Reported content not found");
+
+  if (
+    (targetType === "question" || targetType === "answer") &&
+    Number(targets[0][ownerKey]) === Number(reporterId)
+  ) {
+    throw new BadRequestError("You cannot report your own content.");
+  }
 
   try {
     const result = await safeExecute(

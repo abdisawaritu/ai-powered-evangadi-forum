@@ -17,6 +17,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { isAuthoredByUser } from "../../lib/utils";
 import Pagination from "../../components/Pagination/Pagination.jsx";
+import AnswerComments from "../../components/AnswerComments/AnswerComments.jsx";
 import {
   PAGE_SIZE_OPTIONS,
   lastPageFor,
@@ -726,20 +727,23 @@ function QuestionDetailsContent({ questionHash }) {
               <MessageSquare size={15} aria-hidden />
               {answerCount} {answerCount === 1 ? "Answer" : "Answers"}
             </a>
-            <button
-              className={styles.questionDetails__secondaryButton}
-              onClick={() => handleReport("question", question.id)}
-              type="button"
-            >
-              <Flag size={15} aria-hidden />
-              Report
-            </button>
+            {!isOwnQuestion && (
+              <button
+                className={styles.questionDetails__secondaryButton}
+                onClick={() => handleReport("question", question.id)}
+                type="button"
+              >
+                <Flag size={15} aria-hidden />
+                Report
+              </button>
+            )}
             {copyError && (
               <span className={styles.questionDetails__copyError} role="status">
                 {copyError}
               </span>
             )}
           </footer>
+          <AnswerComments answerId={answer.id} />
         </article>
 
         <aside
@@ -862,14 +866,16 @@ function QuestionDetailsContent({ questionHash }) {
                   )}
                   <TranslatePost text={answer.content} />
                   <footer className={styles.questionDetails__questionActions}>
-                    <button
-                      className={styles.questionDetails__secondaryButton}
-                      onClick={() => handleReport("answer", answer.id)}
-                      type="button"
-                    >
-                      <Flag size={15} aria-hidden />
-                      Report
-                    </button>
+                    {!isAuthoredByUser({ author: answer.author }, user) && (
+                      <button
+                        className={styles.questionDetails__secondaryButton}
+                        onClick={() => handleReport("answer", answer.id)}
+                        type="button"
+                      >
+                        <Flag size={15} aria-hidden />
+                        Report
+                      </button>
+                    )}
                     {isAuthoredByUser({ author: answer.author }, user) &&
                       editingAnswerId === answer.id && (
                         <>

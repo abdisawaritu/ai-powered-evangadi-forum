@@ -85,3 +85,51 @@ mysql -u <user> -p <database> < backend/db/migrations/006_chatbot.sql
 ```
 
 Conversations are kept until the user deletes them; deleting a user deletes their conversations.
+
+## Answer comments
+
+Existing databases must apply:
+
+```text
+backend/db/migrations/008_answer_comments.sql
+```
+
+This creates `answer_comments`, linked to answers and users, with soft-delete
+fields. The migration is safe to run again and does not alter existing rows.
+Apply it to the database configured in `backend/.env` before deploying the
+comment API. Do not run `schema.sql` against an existing database.
+
+## Email verification and password reset
+
+Existing databases must also apply:
+
+```text
+backend/db/migrations/007_email_verification_password_reset.sql
+```
+
+It adds `users.email_verified_at` and `users.token_version`, and creates `auth_tokens`
+(only the SHA-256 hash of each emailed token is stored; tokens are single-use and expire).
+
+- **Nobody is locked out:** every user that exists when it runs (including moderators and
+  admins) is marked verified with the migration time. Users who register afterwards start
+  unverified. Passwords, roles, statuses and `updated_at` are not changed.
+- **Safe to run again.** Each step is applied only if missing, and a second run never marks
+  a user as verified. It needs no `ADD COLUMN IF NOT EXISTS`. It was tested on MySQL 5.7.24 only; on MySQL 8 or
+  MariaDB, run the check query below after applying it.
+- **Apply it before deploying the code** that reads these columns, otherwise authenticated
+  requests fail with an unknown-column error.
+- **Take a backup first**, then apply it with the `mysql` client against the database named
+  in `backend/.env`. Never run `schema.sql` against an existing database.
+
+```bash
+mysqldump -u <user> -p --single-transaction <database> > backup-before-007.sql
+mysql -u <user> -p <database> < backend/db/migrations/007_email_verification_password_reset.sql
+```
+
+Check the result (all existing users should be verified, `token_version` should be 0):
+
+```sql
+SELECT COUNT(*) AS users, SUM(email_verified_at IS NOT NULL) AS verified FROM users;
+```
+
+To undo it (only if no code depends on it yet): drop `auth_tokens`, then drop the two `users` columns.
