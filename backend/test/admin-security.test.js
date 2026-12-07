@@ -44,6 +44,8 @@ const past = () => new Date(Date.now() - HOUR);
 
 let users;
 let reports;
+let questions;
+let answers;
 let queries;
 let writes;
 
@@ -102,6 +104,14 @@ const fakeExecute = async (rawSql, params = []) => {
   if (sql.startsWith("SELECT answer_id FROM answers")) {
     return [Number(params[0]) === 5 ? [{ answer_id: 5 }] : []];
   }
+  if (sql.startsWith("SELECT question_id, user_id FROM questions")) {
+    const row = questions.get(params[0]);
+    return [row ? [row] : []];
+  }
+  if (sql.startsWith("SELECT answer_id, user_id FROM answers")) {
+    const row = answers.get(params[0]);
+    return [row ? [row] : []];
+  }
   throw new Error(`Unexpected SQL in test: ${sql}`);
 };
 
@@ -113,6 +123,14 @@ beforeEach(() => {
     [OTHER_ADMIN, account(OTHER_ADMIN, "admin")],
   ]);
   reports = new Map([[1, userReport(ADMIN)]]);
+  questions = new Map([
+    [10, { question_id: 10, user_id: USER }],
+    [11, { question_id: 11, user_id: MODERATOR }],
+  ]);
+  answers = new Map([
+    [20, { answer_id: 20, user_id: USER }],
+    [21, { answer_id: 21, user_id: MODERATOR }],
+  ]);
   queries = [];
   writes = [];
   db.execute = fakeExecute;
@@ -461,4 +479,62 @@ test("registration still works without a token", async () => {
   });
   assert.equal(res.status, 201);
   assert.ok(writes.some((w) => w.sql.startsWith("INSERT INTO users")));
+});
+
+// ---------------------------------------------------------------------------
+// 4. Users cannot report their own questions or answers
+// ---------------------------------------------------------------------------
+
+test("a user cannot report their own question or answer", async () => {
+  const ownQuestion = await request("POST", "/report", {
+    token: tokenFor(USER),
+    body: { targetType: "question", targetId: 10, reason: "incorrect" },
+  });
+  assert.equal(ownQuestion.status, 400);
+  assert.deepEqual(ownQuestion.body, {
+    msg: "You cannot report your own content.",
+  });
+
+  const ownAnswer = await request("POST", "/report", {
+    token: tokenFor(USER),
+    body: { targetType: "answer", targetId: 20, reason: "inappropriate" },
+  });
+  assert.equal(ownAnswer.status, 400);
+  assert.deepEqual(ownAnswer.body, {
+    msg: "You cannot report your own content.",
+  });
+});
+
+test("a user can report another user's question or answer", async () => {
+  const otherQuestion = await request("POST", "/report", {
+    token: tokenFor(USER),
+    body: { targetType: "question", targetId: 11, reason: "duplicate" },
+  });
+  assert.equal(otherQuestion.status, 201);
+
+  const otherAnswer = await request("POST", "/report", {
+    token: tokenFor(USER),
+    body: { targetType: "answer", targetId: 21, reason: "incorrect" },
+  });
+  assert.equal(otherAnswer.status, 201);
+
+  assert.equal(
+    writes.filter((w) => w.sql.startsWith("INSERT INTO reports")).length,
+    2,
+  );
+});
+
+test("profile reporting still prevents reporting yourself but permits another profile", async () => {
+  const ownProfile = await request("POST", "/report", {
+    token: tokenFor(USER),
+    body: { targetType: "user", targetId: USER, reason: "harassment" },
+  });
+  assert.equal(ownProfile.status, 400);
+  assert.deepEqual(ownProfile.body, { msg: "You cannot report yourself" });
+
+  const otherProfile = await request("POST", "/report", {
+    token: tokenFor(USER),
+    body: { targetType: "user", targetId: MODERATOR, reason: "harassment" },
+  });
+  assert.equal(otherProfile.status, 201);
 });
