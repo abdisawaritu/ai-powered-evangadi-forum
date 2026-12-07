@@ -17,6 +17,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { isAuthoredByUser } from "../../lib/utils";
 import Pagination from "../../components/Pagination/Pagination.jsx";
+import AnswerComments from "../../components/AnswerComments/AnswerComments.jsx";
 import {
   PAGE_SIZE_OPTIONS,
   lastPageFor,
@@ -740,6 +741,7 @@ function QuestionDetailsContent({ questionHash }) {
               </span>
             )}
           </footer>
+          <AnswerComments answerId={answer.id} />
         </article>
 
         <aside
