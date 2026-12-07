@@ -40,7 +40,10 @@ that are difficult to associate with the original discussion.
 ## Key Features
 
 - **Authentication:** Register and sign in with email and password. Passwords
-  are hashed on the backend, and protected API requests use a JWT.
+  (8 characters to 72 bytes) are hashed on the backend, and protected API
+  requests use a JWT. New accounts must verify their email address before
+  they can sign in, and a forgotten password can be reset by email (see
+  [Email verification and password reset](#email-verification-and-password-reset)).
 - **Dashboard:** View the newest questions, reply counts, and loading, empty, or
   error states.
 - **Question search:** Filter questions by keyword or use semantic search based
@@ -139,6 +142,9 @@ AI-powered-Evangadi-Forum-I/
 |---|---|---|
 | `/` | Public | Landing page |
 | `/auth` | Public | Registration and login |
+| `/verify-email` | Public | Opened from the verification email (`?token=`); verifies the address, or offers a new link |
+| `/forgot-password` | Public | Asks for an email address and sends a reset link |
+| `/reset-password` | Public | Opened from the reset email (`?token=`); sets a new password |
 | `/dashboard` | Protected | Question feed and search |
 | `/my-questions` | Protected | Signed-in user's questions |
 | `/questions/ask` | Protected | Question creation and Draft Coach |
@@ -176,14 +182,20 @@ All API paths are mounted under `/api`. Protected endpoints require:
 Authorization: Bearer <JWT>
 ```
 
-Registration and login are public. The JWT is returned by login and stored by
-the frontend in local storage. Registration does not automatically sign the
-user in.
+Registration, login and the email verification / password reset endpoints are
+public. The JWT is returned by login and stored by the frontend in local
+storage. Registration does not automatically sign the user in, and login is
+refused (`403`, code `EMAIL_NOT_VERIFIED`) until the email address is verified.
 
 | Method and path | Access | Purpose and request |
 |---|---|---|
-| `POST /api/auth/register` | Public | Register with JSON `{ "firstName", "lastName", "email", "password" }`. Names must be at least 3 characters; password at least 8. Returns `201` and a user object (no token). |
-| `POST /api/auth/login` | Public | Login with `{ "email", "password" }`. Returns `200` with `user` and `token`. |
+| `POST /api/auth/register` | Public | Register with JSON `{ "firstName", "lastName", "email", "password" }`. Names must be at least 3 characters; password 8 characters to 72 bytes. Returns `201`, a user object (no token) and `verificationEmailSent` (`false` when the email could not be sent; the account still exists and the link can be requested again). |
+| `POST /api/auth/login` | Public | Login with `{ "email", "password" }`. Returns `200` with `user` and `token`. `403` with `code: "EMAIL_NOT_VERIFIED"` (and no token) when the email is not verified yet; the password is checked first, so this reveals nothing to someone who does not know it. |
+| `POST /api/auth/verify-email` | Public | `{ "token" }` from the emailed link. `200` when verified; `400` with `code: "TOKEN_INVALID"` for any link that is unknown, expired or already used. Limited per client address. |
+| `POST /api/auth/resend-verification` | Public | `{ "email" }`. Always `200` with the same message whether or not the address has an account. Limited per address and per client address. |
+| `POST /api/auth/forgot-password` | Public | `{ "email" }`. Always `200` with the same message, like the endpoint above. |
+| `POST /api/auth/reset-password` | Public | `{ "token", "password" }`. `200` sets the new password and ends every existing session of the account; `400` `TOKEN_INVALID` for a bad link. Limited per client address. |
+| `GET /api/auth/me` | JWT | The current user, including `emailVerified`. |
 | `POST /api/questions` | JWT | Create a question with `{ "title", "content" }`. Title is 5–255 characters; content is at least 10. Returns `201` with the question in `data`. |
 | `GET /api/questions` | JWT | List newest questions. Optional query parameters: `search` for keyword matching and `mine=true` for the authenticated user's questions. Paginated (see [Pagination](#pagination)). Returns `data` and `meta`, which includes `summary` (`questions`, `replies`, `unanswered`, `yours`) for the whole filtered feed. |
 | `GET /api/questions/search` | JWT | Semantic search. Required `query` is at least 5 characters; optional `k` is 1–20 and `threshold` is 0–1. Returns matches in `data` and search details in `meta`. Paginated over at most `k` matches; the query's embedding is cached for 10 minutes, so changing page does not call Gemini again. |
@@ -217,8 +229,9 @@ Documents are paginated; the page is kept in the address. The Documents tab
 reads the RAG library, which is not paginated.
 
 Typical status codes include `201` for creation, `400` for validation or
-business-rule errors, `401` for invalid/missing authentication, `404` for a
-missing question, `500` for unhandled server errors, and `503` when a required
+business-rule errors, `401` for invalid/missing authentication, `403` for a
+forbidden or unverified account, `404` for a missing question, `429` when a
+rate limit is reached (with a `Retry-After` header), `500` for unhandled server errors, and `503` when a required
 AI service is unavailable. API errors use a JSON object with a `msg` field.
 
 ### Floating AI chatbot
@@ -266,6 +279,9 @@ or delete their own conversations (another user's id answers `404`).
 `backend/db/schema.sql` defines:
 
 - `users`, `questions`, `answers`, and `question_vectors` for the forum.
+- `auth_tokens` for the one-time email-verification and password-reset links
+  (only a SHA-256 hash of each token is stored). `users` also has
+  `email_verified_at` and `token_version`.
 - `documents`, `document_chunks`, and `document_chunk_vectors` for a future
   document/RAG workflow; those tables do not imply that corresponding API
   functionality is complete.
@@ -273,6 +289,41 @@ or delete their own conversations (another user's id answers `404`).
 Question records and their vectors are written in one transaction. If embedding
 generation fails, question creation returns an unavailable-service error and
 does not persist the question.
+
+## Email verification and password reset
+
+- **Registration** creates the account, then emails a verification link. A mail
+  failure never fails registration; the user can ask for a new link.
+- **Tokens** are 32 random bytes, stored only as a SHA-256 hash, usable once,
+  and a newer token for the same purpose cancels the older one. Verification
+  links last 24 hours and reset links 30 minutes (environment variables can only
+  shorten these). Expiry is judged by the database clock.
+- **Sign-in** requires a verified email. Accounts that existed before this
+  feature were marked verified by migration 007, so they are unaffected.
+- **Password reset** sets the new password and raises the account's
+  `token_version`, so every JWT issued before the reset stops working. A
+  successful reset also verifies the address (the user proved they own the
+  mailbox).
+- **No account enumeration:** `forgot-password` and `resend-verification` answer
+  the same way for known, unknown, verified and banned addresses, and do the
+  lookup and mail send after replying, so response time does not reveal it.
+- **Rate limits** (in server memory, per process): 3 emails per address and 10
+  requests per client address per hour for the email-link endpoints (the client
+  limit also covers registration); 20 attempts per 15 minutes per client
+  address for submitting a token. The limits count `req.ip`, which ignores
+  `X-Forwarded-For` unless `TRUST_PROXY` is set.
+- **Frontend:** the emailed links open `/verify-email?token=...` and
+  `/reset-password?token=...`. The page reads the token once and removes it from
+  the address bar immediately; it is only sent in a request body and never
+  logged. `index.html` sets `<meta name="referrer" content="no-referrer">`; a
+  production host should also send `Referrer-Policy: no-referrer` as a header.
+- **Email** is sent through Brevo's transactional API (`BREVO_API_KEY`,
+  `MAIL_FROM_EMAIL` and `FRONTEND_URL` in `backend/.env`; see
+  `backend/.env.example`). `FRONTEND_URL` is the only source of link addresses.
+  Tests use a local fake of Brevo and never send real email.
+
+Applying the database change to an existing database: see
+`backend/db/migrations/README.md` (migration `007`, safe to run twice).
 
 ## Installation and Setup
 
@@ -345,6 +396,13 @@ RECOMMEND_THRESHOLD=0.75
 CHAT_RATE_LIMIT_MAX=20
 CHAT_RATE_LIMIT_WINDOW_MS=600000
 CHAT_AI_TIMEOUT_MS=45000
+
+# Email verification and password reset (see "Email verification and password reset")
+BREVO_API_KEY=<brevo-api-key>
+MAIL_FROM_EMAIL=<sender-address-verified-in-brevo>
+MAIL_FROM_NAME=Evangadi Forum
+FRONTEND_URL=http://localhost:5173
+# Optional: VERIFY_TOKEN_TTL_MIN, RESET_TOKEN_TTL_MIN, AUTH_RATE_LIMIT_* , TRUST_PROXY
 ```
 
 The code defaults to MySQL port `8889` if `DB_PORT` is omitted; use the port
@@ -406,7 +464,12 @@ Gemini availability or a complete database-backed browser workflow.
 
 The chatbot tests (`test/chat*.test.js`) use an in-memory stand-in for the chat
 tables and a local fake Gemini server (both in `backend/test-support/`), so
-they never touch the real database or Gemini. They cover saving, failed and
+they never touch the real database or Gemini. The auth tests
+(`test/auth-*.test.js`, `mailer.test.js`, `error-codes.test.js`) work the same
+way with an in-memory users/tokens store and a local fake Brevo
+(`test-support/fake-brevo.js`): registration, verification, resend, forgot and
+reset, old-session invalidation, rate limits, concurrency and rollback. They
+cannot send real email. They cover saving, failed and
 slow answers, isolation, rename/archive/delete and the rate limit.
 
 ### Frontend
@@ -424,8 +487,11 @@ output for existing source lint issues.
 `frontend/test/`. Those tests cover plain logic: pagination helpers, RAG upload
 errors and the chatbot's helpers (`chat-state.test.js`, `chat-errors.test.js`:
 conversation ids, the "late reply" guard, error messages, keyboard focus
-wrapping). Components are not rendered in tests, so the widget's screen
-behavior is checked in a browser.
+wrapping), and the auth pages' logic (`auth-policy`, `auth-errors`,
+`auth-url-token` and `auth-service` tests: password rules, error wording, token
+reading, and the service calls through a fake HTTP adapter). Components are not
+rendered in tests, so screens such as the chat widget and the verify / reset
+pages are checked in a browser.
 
 ### Postman
 
@@ -464,6 +530,15 @@ disposable development database. Do not put Gemini credentials in Postman.
 - **Branding asset:** The interface uses its existing MessageSquare icon and
   Evangadi Forum text branding. An official Evangadi logo/fav-icon asset is not
   included.
+- **Email delivery is untested against real Brevo** in the automated suites
+  (they use a fake). Verify it once by hand with your own key and a verified
+  sender before relying on it.
+- **Auth limits:** The rate limits are per server process (not shared between
+  instances). Sign-in itself has no brute-force limit. Registering an address
+  that already exists still answers "User already exists", which reveals that
+  the address is registered. The verification and reset links carry the token in
+  the query string, so the first page load is visible in the browser's history
+  until the page replaces it.
 - **Postman data persists:** The included collection creates synthetic users
   and forum records and does not clean them up.
 

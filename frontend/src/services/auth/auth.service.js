@@ -1,4 +1,5 @@
 import { apiClient } from "../core/api.client.js";
+import { describeAuthFailure, failureFromAxiosError } from "./authErrors.js";
 
 async function login(credentials) {
   try {
@@ -10,16 +11,66 @@ async function login(credentials) {
 
     return { user, token };
   } catch (error) {
-    throw handleAuthError(error);
+    throw handleAuthError(error, "login");
   }
 }
 
 async function register(userData) {
   try {
     const response = await apiClient.post("/api/auth/register", userData);
-    return { user: response.data.user };
+    return {
+      user: response.data.user,
+      // false means the account exists but the email could not be sent.
+      verificationEmailSent: response.data.verificationEmailSent !== false,
+    };
   } catch (error) {
-    throw handleAuthError(error);
+    throw handleAuthError(error, "register");
+  }
+}
+
+// Success bodies carry their text in `message`; error bodies use `msg`.
+const successMessage = (data) =>
+  typeof data?.message === "string" ? data.message : "";
+
+// The four calls below send one-time tokens or new passwords in the request
+// body. Errors are rebuilt by handleAuthError so no part of the request (and
+// so no token or password) is ever carried in the error that is thrown.
+
+async function verifyEmail(token) {
+  try {
+    const response = await apiClient.post("/api/auth/verify-email", { token });
+    return { message: successMessage(response.data) };
+  } catch (error) {
+    throw handleAuthError(error, "verify");
+  }
+}
+
+async function resendVerification(email) {
+  try {
+    const response = await apiClient.post("/api/auth/resend-verification", { email });
+    return { message: successMessage(response.data) };
+  } catch (error) {
+    throw handleAuthError(error, "resend");
+  }
+}
+
+async function forgotPassword(email) {
+  try {
+    const response = await apiClient.post("/api/auth/forgot-password", { email });
+    return { message: successMessage(response.data) };
+  } catch (error) {
+    throw handleAuthError(error, "forgot");
+  }
+}
+
+async function resetPassword({ token, password }) {
+  try {
+    const response = await apiClient.post("/api/auth/reset-password", { token, password });
+    // The reset ends every session the account had, including one saved here.
+    logout();
+    return { message: successMessage(response.data) };
+  } catch (error) {
+    throw handleAuthError(error, "reset");
   }
 }
 
@@ -58,34 +109,28 @@ function isAuthenticated() {
   return Boolean(getStoredToken());
 }
 
-function handleAuthError(error) {
-  if (!error.response) {
-    if (error.code === "ECONNABORTED") {
-      return new Error("Request timed out. Please try again.");
-    }
-    return new Error("unable to connect to the server. Please try again.");
-  }
-
-  const { status, data } = error.response;
-  const backendMessage = data?.msg || data?.message;
-
-  switch (status) {
-    case 400:
-      return new Error(backendMessage || "Invalid input data.");
-    case 401:
-      return new Error(backendMessage || "Invalid email or password.");
-    case 500:
-      return new Error(
-        "Something went wrong on our end. Please try again later.",
-      );
-    default:
-      return new Error(backendMessage || "An unexpected error occurred.");
-  }
+/**
+ * Builds the error the pages receive. Besides `message` it carries `kind`
+ * (what sort of failure), `code` and `status` so a page can react, for
+ * example by offering "resend the link" when `kind` is "unverified".
+ */
+function handleAuthError(error, action = "login") {
+  const failure = failureFromAxiosError(error);
+  const { message, kind } = describeAuthFailure(failure, action);
+  return Object.assign(new Error(message), {
+    kind,
+    status: failure.status,
+    code: failure.code,
+  });
 }
 
 export const authService = {
   login,
   register,
+  verifyEmail,
+  resendVerification,
+  forgotPassword,
+  resetPassword,
   getCurrentUser,
   getStoredToken,
   getStoredUser,

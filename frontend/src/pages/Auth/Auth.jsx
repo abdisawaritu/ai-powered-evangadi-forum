@@ -4,7 +4,7 @@
 import { useState } from 'react';
 
 import { motion as Motion, AnimatePresence } from 'framer-motion';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   Sparkles,
   Code,
@@ -14,6 +14,8 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import ResendVerification from '../../components/AuthFlow/ResendVerification';
+import { validateNewPassword } from '../../services/auth/authPolicy';
 import styles from './Auth.module.css';
 
 export default function Auth() {
@@ -37,6 +39,10 @@ export default function Auth() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState(null);
+  // Set when sign-in is refused because the email is not verified yet.
+  const [unverifiedEmail, setUnverifiedEmail] = useState(null);
+  // Set after registering: { email, sent }. Shows the "check your email" panel.
+  const [pendingVerification, setPendingVerification] = useState(null);
   const activeForm = isLogin ? 'login' : 'register';
 
   const setValidationError = (field, message) => {
@@ -59,6 +65,7 @@ export default function Auth() {
     setValidationErrors({ login: null, register: null });
     setError(null);
     setSuccessMessage(null);
+    setUnverifiedEmail(null);
   };
 
   // Handle form submission for both login and registration
@@ -66,6 +73,7 @@ export default function Auth() {
     e.preventDefault();
     setError(null);
     setSuccessMessage(null);
+    setUnverifiedEmail(null);
     setValidationErrors(previous => ({ ...previous, [activeForm]: null }));
     const normalizedEmail = email.trim().toLowerCase();
     // regex for email validation
@@ -112,11 +120,9 @@ export default function Auth() {
         );
         return;
       }
-      if (password.length < 6) {
-        setValidationError(
-          'password',
-          'Password must be at least 6 characters long.',
-        );
+      const passwordProblem = validateNewPassword(password);
+      if (passwordProblem) {
+        setValidationError('password', passwordProblem);
         return;
       }
     }
@@ -142,25 +148,27 @@ export default function Auth() {
         navigate(from, { replace: true });
       } else {
         // Registration flow
-        await register({
+        const { verificationEmailSent } = await register({
           firstName: trimmedFirstName,
           lastName: trimmedLastName,
           email: normalizedEmail,
           password,
         });
-        setSuccessMessage('Registration successful! Please log in.');
+        // The account exists but cannot be used until the email is verified.
+        setPendingVerification({
+          email: normalizedEmail,
+          sent: verificationEmailSent !== false,
+        });
         // Clear form fields
         setFirstName('');
         setLastName('');
         setEmail('');
         setPassword('');
-        // Automatically switch to login form after 1.5 seconds
-        setTimeout(() => {
-          switchAuthMode(true);
-        }, 1500);
+        setShowPassword(false);
       }
     } catch (err) {
       setError(err.message || 'An unexpected error occurred.');
+      if (err.kind === 'unverified') setUnverifiedEmail(normalizedEmail);
     } finally {
       setLoading(false);
     }
@@ -259,6 +267,35 @@ export default function Auth() {
       {/* Right: Auth Forms */}
       <section className={styles.auth__formSection}>
         <div className={styles.auth__formContainer}>
+          {pendingVerification && (
+            <div>
+              <div className={styles.auth__formHeader}>
+                <h2 className={styles.auth__formTitle}>Check your email</h2>
+                <p className={styles.auth__formSubtitle} role='status'>
+                  {pendingVerification.sent
+                    ? `Your account is created. We sent a verification link to ${pendingVerification.email}. Open it to finish signing up, then sign in.`
+                    : `Your account is created, but we could not send the verification email to ${pendingVerification.email}. Ask for a new link below.`}
+                </p>
+              </div>
+              <ResendVerification
+                email={pendingVerification.email}
+                title="Didn't get it?"
+              />
+              <footer className={styles.auth__formFooter}>
+                <button
+                  type='button'
+                  onClick={() => {
+                    setPendingVerification(null);
+                    switchAuthMode(true);
+                  }}
+                  className={styles.auth__formFooterLink}
+                >
+                  Back to sign in
+                </button>
+              </footer>
+            </div>
+          )}
+          {!pendingVerification && (
           <AnimatePresence mode='wait'>
             <Motion.div
               key={isLogin ? 'login' : 'register'}
@@ -339,6 +376,14 @@ export default function Auth() {
                     <label htmlFor='password' className={styles.auth__label}>
                       Password
                     </label>
+                    {isLogin && (
+                      <Link
+                        to='/forgot-password'
+                        className={styles.auth__labelLink}
+                      >
+                        Forgot password?
+                      </Link>
+                    )}
                   </div>
                   <div className={styles.auth__passwordWrap}>
                     <input
@@ -379,7 +424,11 @@ export default function Auth() {
                     {validationErrors[activeForm].message}
                   </div>
                 )}
-                {error && <div className={styles.auth__error}>{error}</div>}
+                {error && (
+                  <div className={styles.auth__error} role='alert'>
+                    {error}
+                  </div>
+                )}
 
                 <div className={styles.auth__buttonContainer}>
                   <button
@@ -411,6 +460,11 @@ export default function Auth() {
                 </div>
               </form>
 
+              {/* Outside the sign-in form: a form cannot sit inside a form. */}
+              {unverifiedEmail && (
+                <ResendVerification email={unverifiedEmail} />
+              )}
+
               <footer className={styles.auth__formFooter}>
                 <p className={styles.auth__formFooterText}>
                   {isLogin
@@ -426,6 +480,7 @@ export default function Auth() {
               </footer>
             </Motion.div>
           </AnimatePresence>
+          )}
         </div>
       </section>
     </div>

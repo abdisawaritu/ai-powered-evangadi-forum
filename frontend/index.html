@@ -2,6 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- One-time links carry a token in the address. Never pass the address on
+         to another site (images, links) as a Referer. Must stay above every
+         other resource. Also send this as a response header in production. -->
+    <meta name="referrer" content="no-referrer" />
     <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Evangadi Forum</title>

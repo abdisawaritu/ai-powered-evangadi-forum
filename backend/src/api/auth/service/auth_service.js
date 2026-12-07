@@ -3,6 +3,8 @@ import jwt from "jsonwebtoken";
 import { safeExecute } from "../../../../db/config.js";
 import {
   BadRequestError,
+  ERROR_CODES,
+  ForbiddenError,
   UnauthenticatedError,
 } from "../../../utils/errors/index.js";
 
@@ -13,7 +15,14 @@ if (!JWT_SECRET) {
   throw new Error("JWT_SECRET environment variable is required");
 }
 
-const normalizeEmail = (email) => email.trim().toLowerCase();
+/** The form every email is stored and looked up in. */
+export const normalizeEmail = (email) => email.trim().toLowerCase();
+
+/** bcrypt, cost 10 (a fresh random salt each call). */
+export const hashPassword = async (password) => {
+  const salt = await bcrypt.genSalt(10);
+  return bcrypt.hash(password, salt);
+};
 
 /**
  * Checks if a user exists by email.
@@ -50,9 +59,7 @@ export const registerService = async ({
     throw new BadRequestError("User already exists with this email.");
   }
 
-  // every time we call bcrypt.genSalt, it generates a new random salt string.
-  const salt = await bcrypt.genSalt(10); // generates a unique random salt each call
-  const hashedPassword = await bcrypt.hash(password, salt);
+  const hashedPassword = await hashPassword(password);
   const sql =
     "INSERT INTO users (first_name, last_name, email, password_hash) VALUES (?, ?, ?, ?)";
   let result;
@@ -77,6 +84,7 @@ export const registerService = async ({
     email: normalizedEmail,
     role: "user",
     accountStatus: "active",
+    emailVerified: false,
   };
 };
 
@@ -87,13 +95,15 @@ export const registerService = async ({
  * @param {string} credentials.email - The user's email.
  * @param {string} credentials.password - The user's plain text password.
  * @returns {Promise<Object>} An object containing the user and token.
- * @throws {UnauthenticatedError} If authentication fails.
+ * @throws {UnauthenticatedError} If the email/password is wrong, or the account is banned or suspended.
+ * @throws {ForbiddenError} (code EMAIL_NOT_VERIFIED) If the password is right but the email is not verified yet.
  */
 export const loginService = async ({ email, password }) => {
   const normalizedEmail = normalizeEmail(email);
   const sql = `
     SELECT user_id, first_name, last_name, email, password_hash,
-           role, account_status, suspended_until
+           role, account_status, suspended_until,
+           email_verified_at, token_version
     FROM users
     WHERE email = ? LIMIT 1
   `;
@@ -130,6 +140,16 @@ export const loginService = async ({ email, password }) => {
     );
   }
 
+  // Checked only after the password is proven, so someone without the password
+  // learns nothing about the account. 403, not 401: the browser signs a user
+  // out on 401, and this person is simply not allowed in yet.
+  if (!user.email_verified_at) {
+    throw new ForbiddenError(
+      "Please verify your email address before signing in. We sent you a link when you registered; you can ask for a new one.",
+      ERROR_CODES.EMAIL_NOT_VERIFIED,
+    );
+  }
+
   const payload = {
     id: user.user_id,
     firstName: user.first_name,
@@ -137,6 +157,8 @@ export const loginService = async ({ email, password }) => {
     email: user.email,
     role: user.role || "user",
     accountStatus: user.account_status || "active",
+    // Ends this session when the password is reset (see authenticateUser).
+    tokenVersion: user.token_version ?? 0,
   };
 
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
@@ -149,6 +171,7 @@ export const loginService = async ({ email, password }) => {
       email: user.email,
       role: user.role || "user",
       accountStatus: "active",
+      emailVerified: true,
     },
     token,
   };
@@ -163,7 +186,8 @@ export const loginService = async ({ email, password }) => {
  */
 export const getCurrentUserService = async (userId) => {
   const rows = await safeExecute(
-    `SELECT user_id, first_name, last_name, email, role, account_status
+    `SELECT user_id, first_name, last_name, email, role, account_status,
+            email_verified_at
      FROM users WHERE user_id = ? LIMIT 1`,
     [userId],
   );
@@ -180,5 +204,6 @@ export const getCurrentUserService = async (userId) => {
     email: user.email,
     role: user.role || "user",
     accountStatus: user.account_status || "active",
+    emailVerified: Boolean(user.email_verified_at),
   };
 };
