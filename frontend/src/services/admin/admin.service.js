@@ -16,8 +16,11 @@ export const adminService = {
   async getUsers(params = {}) {
     return unwrapPage(await apiClient.get("/api/admin/users", { params }));
   },
-  async getUserDetail(userId) {
-    return unwrap(await apiClient.get(`/api/admin/users/${userId}`), null);
+  async getUserDetail(userId, params = {}) {
+    return unwrap(
+      await apiClient.get(`/api/admin/users/${userId}`, { params }),
+      null,
+    );
   },
   async updateUserRole(userId, role) {
     return unwrap(

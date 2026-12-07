@@ -197,3 +197,40 @@ export const auditLogListValidation = [
     .withMessage("Actor ID must be a positive integer"),
   validationErrorHandler,
 ];
+
+export const userDetailValidation = [
+  ...paginationQueryRules(),
+  query("historyPage")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("historyPage must be positive")
+    .toInt(),
+  query("historyLimit")
+    .optional()
+    .isIn(["10", "20", "50"])
+    .withMessage("historyLimit must be 10, 20, or 50")
+    .toInt(),
+  query("historyFilter")
+    .optional()
+    .isIn([
+      "all",
+      "account",
+      "suspension",
+      "ban",
+      "restoration",
+      "report",
+      "content",
+    ])
+    .withMessage("Invalid moderation history filter"),
+  query("reportPage")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("reportPage must be positive")
+    .toInt(),
+  query("reportLimit")
+    .optional()
+    .isIn(["10", "20", "50"])
+    .withMessage("reportLimit must be 10, 20, or 50")
+    .toInt(),
+  validationErrorHandler,
+];

@@ -15,6 +15,7 @@ import {
   adminUserListValidation,
   permanentDeleteValidation,
   auditLogListValidation,
+  userDetailValidation,
 } from "../validations/admin.validation.js";
 import {
   getAdminOverviewController,
@@ -57,8 +58,9 @@ router.patch(
 );
 router.get(
   "/users/:userId",
-  positiveIdValidation,
   authorizeAdmin,
+  positiveIdValidation,
+  userDetailValidation,
   getAdminUserDetailController,
 );
 

@@ -417,23 +417,70 @@
 .modalBody {
   padding: 1.25rem;
 }
-.modalActions {
+.modalBody label {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
-  justify-content: flex-end;
-  padding: 0.75rem 1.25rem 1.25rem;
+  margin: 0.5rem 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
 }
-.textButton {
-  border: 0;
-  background: transparent;
+.modalBody label select {
+  min-width: 10rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-primary);
+  padding: 0.45rem 0.65rem;
+}
+.moderationHistory {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+.moderationItem {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  padding: 0.75rem;
+}
+.moderationMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.moderationAction {
+  border-radius: 999px;
+  background: var(--primary-light);
   color: var(--primary-dark);
-  padding: 0;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.75rem;
   font-weight: var(--font-semibold);
-  cursor: pointer;
+  overflow-wrap: anywhere;
 }
-.textButton:hover {
-  text-decoration: underline;
+.moderationDate {
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.moderationDetails {
+  margin-top: 0.55rem;
+}
+.moderationDetails p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.moderationDetails pre {
+  max-height: 12rem;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  margin: 0.5rem 0 0;
+  padding: 0.65rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
 }
 .overviewSections {
   display: grid;
@@ -509,6 +556,17 @@
   }
 }
 @media (max-width: 480px) {
+  .modalBody label {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .modalBody label select {
+    width: 100%;
+  }
+  .moderationMeta {
+    align-items: flex-start;
+    flex-direction: column;
+  }
   .metrics {
     grid-template-columns: 1fr;
   }

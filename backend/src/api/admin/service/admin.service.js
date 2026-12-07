@@ -1025,7 +1025,14 @@ export const deleteAdminAnswerService = async ({
   });
 };
 
-export const getAdminUserDetailService = async ({ userId } = {}) => {
+export const getAdminUserDetailService = async ({
+  userId,
+  historyPage,
+  historyLimit,
+  historyFilter = "all",
+  reportPage,
+  reportLimit,
+} = {}) => {
   const parsedId = Number(userId);
   if (!Number.isInteger(parsedId) || parsedId < 1)
     throw new BadRequestError("Invalid user ID");
@@ -1050,29 +1057,117 @@ export const getAdminUserDetailService = async ({ userId } = {}) => {
             q.title AS question_title
      FROM answers a
      JOIN questions q ON q.question_id=a.question_id
-     WHERE a.user_id=? ORDER by a.created_at DESC LIMIT 50`,
+     WHERE a.user_id=? ORDER BY a.created_at DESC LIMIT 50`,
     [parsedId],
   );
 
-  let moderationHistory = [];
-  try {
-    moderationHistory = await safeExecute(
-      `SELECT l.log_id, l.actor_id, l.target_type, l.target_id,
-              l.action_type, l.note, l.metadata, l.created_at,
-              actor.first_name AS actor_first_name,
-              actor.last_name AS actor_last_name,
-              actor.role AS actor_role
-       FROM moderation_audit_logs l
-       JOIN users actor ON actor.user_id=l.actor_id
-       WHERE (l.target_type='user' AND l.target_id=?)
-          OR (l.target_type='question' AND l.target_id IN
-              (SELECT question_id FROM questions WHERE user_id=?))
-          OR (l.target_type='answer' AND l.target_id IN
-              (SELECT answer_id FROM answers WHERE user_id=?))
-       ORDER BY l.created_at DESC, l.log_id DESC
-       LIMIT 100`,
-      [parsedId, parsedId, parsedId],
+  const ownershipClause = `(
+    (l.target_type='user' AND l.target_id=?)
+    OR (l.target_type='question' AND l.target_id IN
+      (SELECT question_id FROM questions WHERE user_id=?))
+    OR (l.target_type='answer' AND l.target_id IN
+      (SELECT answer_id FROM answers WHERE user_id=?))
+    OR (l.action_type LIKE 'report_%' AND l.target_type='user' AND l.target_id=?)
+  )`;
+  const ownershipParams = [parsedId, parsedId, parsedId, parsedId];
+  const clauses = [ownershipClause];
+  const params = [...ownershipParams];
+
+  if (historyFilter === "account") {
+    clauses.push("l.target_type='user'");
+  } else if (historyFilter === "suspension") {
+    clauses.push("l.action_type='account_suspended'");
+  } else if (historyFilter === "ban") {
+    clauses.push("l.action_type='account_banned'");
+  } else if (historyFilter === "restoration") {
+    clauses.push(
+      "(l.action_type='account_active' OR l.action_type='question_visible' OR l.action_type='answer_visible')",
     );
+  } else if (historyFilter === "report") {
+    clauses.push("l.action_type LIKE 'report_%'");
+  } else if (historyFilter === "content") {
+    clauses.push("l.target_type IN ('question','answer')");
+  }
+
+  const where = `WHERE ${clauses.join(" AND ")}`;
+  let moderationHistory = [];
+  let moderationMeta = buildPaginationMeta({
+    page: 1,
+    limit: 10,
+    totalItems: 0,
+  });
+  try {
+    const paged = await paginate({
+      page: historyPage,
+      limit: historyLimit,
+      countRows: async () => {
+        const rows = await safeExecute(
+          `SELECT COUNT(*) AS total FROM moderation_audit_logs l ${where}`,
+          params,
+        );
+        return Number(rows?.[0]?.total || 0);
+      },
+      fetchPage: async (limit, offset) =>
+        safeExecute(
+          `SELECT l.log_id, l.actor_id, l.target_type, l.target_id,
+                  l.action_type, l.note, l.metadata, l.created_at,
+                  actor.first_name AS actor_first_name,
+                  actor.last_name AS actor_last_name,
+                  actor.role AS actor_role
+           FROM moderation_audit_logs l
+           JOIN users actor ON actor.user_id=l.actor_id
+           ${where}
+           ORDER BY l.created_at DESC, l.log_id DESC
+           LIMIT ? OFFSET ?`,
+          [...params, limit, offset],
+        ),
+    });
+    moderationHistory = paged.rows;
+    moderationMeta = paged.meta;
+  } catch (error) {
+    if (!isMissingModerationSchema(error)) throw error;
+  }
+
+  let reportHistory = [];
+  let reportMeta = buildPaginationMeta({
+    page: 1,
+    limit: 10,
+    totalItems: 0,
+  });
+  try {
+    const reportWhere = `(r.target_type='user' AND r.target_id=?)
+      OR (r.target_type='question' AND r.target_id IN
+        (SELECT question_id FROM questions WHERE user_id=?))
+      OR (r.target_type='answer' AND r.target_id IN
+        (SELECT answer_id FROM answers WHERE user_id=?))`;
+    const reportParams = [parsedId, parsedId, parsedId];
+    const pagedReports = await paginate({
+      page: reportPage,
+      limit: reportLimit,
+      countRows: async () => {
+        const rows = await safeExecute(
+          `SELECT COUNT(*) AS total FROM reports r WHERE ${reportWhere}`,
+          reportParams,
+        );
+        return Number(rows?.[0]?.total || 0);
+      },
+      fetchPage: async (limit, offset) =>
+        safeExecute(
+          `SELECT r.report_id, r.target_type, r.target_id, r.reason,
+                  r.description, r.status, r.resolution_action, r.resolution_note,
+                  r.resolved_at, r.created_at,
+                  resolver.first_name AS resolver_first_name,
+                  resolver.last_name AS resolver_last_name
+           FROM reports r
+           LEFT JOIN users resolver ON resolver.user_id=r.resolved_by
+           WHERE ${reportWhere}
+           ORDER BY r.created_at DESC, r.report_id DESC
+           LIMIT ? OFFSET ?`,
+          [...reportParams, limit, offset],
+        ),
+    });
+    reportHistory = pagedReports.rows;
+    reportMeta = pagedReports.meta;
   } catch (error) {
     if (!isMissingModerationSchema(error)) throw error;
   }
@@ -1082,5 +1177,8 @@ export const getAdminUserDetailService = async ({ userId } = {}) => {
     questions,
     answers,
     moderationHistory,
+    moderationMeta,
+    reportHistory,
+    reportMeta,
   };
 };

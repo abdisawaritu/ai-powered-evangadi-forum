@@ -7,9 +7,13 @@ process.env.JWT_SECRET ||= "admin-security-test-secret";
 const { db } = await import("../db/config.js");
 const { mainRouter } = await import("../src/api/routes.js");
 const { errorHandler } = await import("../src/middleware/error-handler.js");
-const { resolveAdminReportService, updateAdminUserAccountStateService } =
-  await import("../src/api/admin/service/admin.service.js");
-const { ForbiddenError } = await import("../src/utils/errors/index.js");
+const {
+  resolveAdminReportService,
+  updateAdminUserAccountStateService,
+  getAdminUserDetailService,
+} = await import("../src/api/admin/service/admin.service.js");
+const { ForbiddenError, NotFoundError } =
+  await import("../src/utils/errors/index.js");
 const jwt = (await import("jsonwebtoken")).default;
 const bcrypt = (await import("bcryptjs")).default;
 
@@ -128,6 +132,40 @@ const fakeExecute = async (rawSql, params = []) => {
       (user) => user.role === "admin" && user.account_status === "active",
     ).length;
     return [[{ total }]];
+  }
+  if (sql.startsWith("SELECT question_id, question_hash, title, content")) {
+    return [[]];
+  }
+  if (sql.startsWith("SELECT a.answer_id, a.question_id, a.content")) {
+    return [[]];
+  }
+  if (sql.includes("COUNT(*) AS total FROM moderation_audit_logs l")) {
+    return [[{ total: 1 }]];
+  }
+  if (sql.startsWith("SELECT l.log_id, l.actor_id, l.target_type")) {
+    return [
+      [
+        {
+          log_id: 1,
+          actor_id: ADMIN,
+          target_type: "user",
+          target_id: params[0],
+          action_type: "account_suspended",
+          note: "Repeated policy violations",
+          metadata: { previousValue: "active", newValue: "suspended" },
+          created_at: new Date(0),
+          actor_first_name: "Test",
+          actor_last_name: "Admin",
+          actor_role: "admin",
+        },
+      ],
+    ];
+  }
+  if (sql.startsWith("SELECT r.report_id, r.target_type, r.target_id")) {
+    return [[]];
+  }
+  if (sql.includes("COUNT(*) AS total FROM reports r")) {
+    return [[{ total: 1 }]];
   }
   throw new Error(`Unexpected SQL in test: ${sql}`);
 };
@@ -312,7 +350,60 @@ test("changing the status of a user that does not exist returns 404", async () =
 });
 
 // ---------------------------------------------------------------------------
-// 2. Answer moderation records the acting moderator
+// 2. User detail and moderation history endpoints
+// ---------------------------------------------------------------------------
+
+test("administrator can load a user detail with filtered moderation history", async () => {
+  const res = await request(
+    "GET",
+    "/admin/users/1?historyPage=1&historyLimit=20&historyFilter=suspension&reportPage=1&reportLimit=20",
+    {
+      token: tokenFor(ADMIN),
+    },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.profile.user_id, ADMIN);
+  assert.equal(
+    res.body.data.moderationHistory[0].action_type,
+    "account_suspended",
+  );
+  assert.equal(res.body.data.moderationMeta.currentPage, 1);
+  assert.equal(res.body.data.moderationMeta.limit, 20);
+  assert.equal(res.body.data.moderationMeta.totalItems, 1);
+  assert.equal(res.body.data.reportMeta.currentPage, 1);
+  assert.equal(res.body.data.reportMeta.limit, 20);
+  assert.equal(res.body.data.reportMeta.totalItems, 1);
+});
+
+test("moderator cannot load administrator-only user details", async () => {
+  const res = await request("GET", "/admin/users/1", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(res.status, 403);
+});
+
+test("invalid user-detail history filter is rejected", async () => {
+  const res = await request("GET", "/admin/users/1?historyFilter=warning", {
+    token: tokenFor(ADMIN),
+  });
+  assert.equal(res.status, 400);
+});
+
+test("missing user detail returns 404 from the service", async () => {
+  await assert.rejects(
+    getAdminUserDetailService({
+      userId: 404,
+      historyPage: 1,
+      historyLimit: 10,
+      historyFilter: "all",
+    }),
+    NotFoundError,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 3. Answer moderation records the acting moderator
 // ---------------------------------------------------------------------------
 
 test("answer moderation succeeds and records the acting moderator", async () => {
@@ -352,7 +443,7 @@ test("moderating a missing answer returns 404 and writes nothing", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. Existing tokens follow the account's current status
+// 4. Existing tokens follow the account's current status
 // ---------------------------------------------------------------------------
 
 const HASH = "a".repeat(16);

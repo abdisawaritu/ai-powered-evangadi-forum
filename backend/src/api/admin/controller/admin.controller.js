@@ -192,7 +192,14 @@ export const deleteAdminAnswerController = async (req, res, next) => {
 
 export const getAdminUserDetailController = async (req, res, next) => {
   try {
-    const data = await getAdminUserDetailService({ userId: req.params.userId });
+    const data = await getAdminUserDetailService({
+      userId: req.params.userId,
+      historyPage: req.query.historyPage,
+      historyLimit: req.query.historyLimit,
+      historyFilter: req.query.historyFilter,
+      reportPage: req.query.reportPage,
+      reportLimit: req.query.reportLimit,
+    });
     res.status(StatusCodes.OK).json({ success: true, data });
   } catch (error) {
     next(error);

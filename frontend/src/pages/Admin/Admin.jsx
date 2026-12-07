@@ -67,10 +67,15 @@ export default function Admin() {
   const [reportStatus, setReportStatus] = useState("pending");
   const [reportType, setReportType] = useState("all");
   const [selectedReport, setSelectedReport] = useState(null);
-  const [confirmAction, setConfirmAction] = useState(null);
   const [userRole, setUserRole] = useState("all");
   const [userStatus, setUserStatus] = useState("all");
   const [selectedUser, setSelectedUser] = useState(null);
+  const [historyFilter, setHistoryFilter] = useState("all");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyLimit, setHistoryLimit] = useState(DEFAULT_PAGE_SIZE);
+  const [reportHistoryPage, setReportHistoryPage] = useState(1);
+  const [reportHistoryLimit, setReportHistoryLimit] =
+    useState(DEFAULT_PAGE_SIZE);
   const [auditAction, setAuditAction] = useState("all");
   const [auditTarget, setAuditTarget] = useState("all");
 
@@ -112,7 +117,7 @@ export default function Admin() {
     return () => {
       mounted = false;
     };
-  }, [isAdmin]);
+  }, [isAdmin, isModerator]);
 
   // Apply the typed search shortly after typing stops, starting at page 1.
   useEffect(() => {
@@ -354,20 +359,41 @@ export default function Admin() {
     }
   };
 
-  const openReport = async (report) => {
-    if (report.status === "pending") {
-      const claimed = await reviewReport(report, "under_review", "none");
-      if (!claimed) return;
-      setSelectedReport({
-        ...report,
-        status: "under_review",
-        under_review_by: user.id,
-        under_reviewer_first_name: user.first_name,
-        under_reviewer_last_name: user.last_name,
+  const openUser = async (
+    userId,
+    {
+      filter = historyFilter,
+      page = historyPage,
+      limit = historyLimit,
+      reportPage = reportHistoryPage,
+      reportLimit = reportHistoryLimit,
+    } = {},
+  ) => {
+    try {
+      setBusy(`user-${userId}`);
+      setError("");
+      const data = await adminService.getUserDetail(userId, {
+        historyPage: page,
+        historyLimit: limit,
+        historyFilter: filter,
+        reportPage,
+        reportLimit,
       });
-      return;
+      if (!data) {
+        setError("Unable to load user details.");
+        return;
+      }
+      setHistoryFilter(filter);
+      setHistoryPage(page);
+      setHistoryLimit(limit);
+      setReportHistoryPage(reportPage);
+      setReportHistoryLimit(reportLimit);
+      setSelectedUser(data);
+    } catch (err) {
+      setError(err.message || "Unable to load user details.");
+    } finally {
+      setBusy("");
     }
-    setSelectedReport(report);
   };
 
   const deleteQuestion = async (questionId) => {
@@ -1600,16 +1626,126 @@ export default function Admin() {
               ))}
               {!selectedUser.answers.length && <p>No answers.</p>}
               <h3>Moderation and suspension history</h3>
-              {selectedUser.moderationHistory.map((item) => (
-                <p key={item.log_id}>
-                  {item.action_type} by {item.actor_first_name}{" "}
-                  {item.actor_last_name} ·{" "}
-                  {new Date(item.created_at).toLocaleString()}{" "}
-                  {item.note ? `· ${item.note}` : ""}
-                </p>
-              ))}
-              {!selectedUser.moderationHistory.length && (
+              <label>
+                History filter:{" "}
+                <select
+                  value={historyFilter}
+                  onChange={(event) =>
+                    openUser(selectedUser.profile.user_id, {
+                      filter: event.target.value,
+                      page: 1,
+                      limit: historyLimit,
+                    })
+                  }
+                >
+                  <option value="all">All</option>
+                  <option value="account">Account</option>
+                  <option value="suspension">Suspensions</option>
+                  <option value="ban">Bans</option>
+                  <option value="restoration">Restorations</option>
+                  <option value="report">Reports</option>
+                  <option value="content">Content</option>
+                </select>
+              </label>
+              {selectedUser.moderationHistory.length > 0 ? (
+                <div className={styles.moderationHistory}>
+                  {selectedUser.moderationHistory.map((item) => (
+                    <div key={item.log_id} className={styles.moderationItem}>
+                      <div className={styles.moderationMeta}>
+                        <span className={styles.moderationAction}>
+                          {item.action_type}
+                        </span>
+                        <span className={styles.moderationDate}>
+                          {new Date(item.created_at).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className={styles.moderationDetails}>
+                        {item.note && <p>Note: {item.note}</p>}
+                        {item.metadata && (
+                          <pre>{JSON.stringify(item.metadata, null, 2)}</pre>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  <Pagination
+                    currentPage={
+                      selectedUser.moderationMeta?.currentPage || historyPage
+                    }
+                    totalPages={selectedUser.moderationMeta?.totalPages || 0}
+                    totalItems={selectedUser.moderationMeta?.totalItems || 0}
+                    limit={selectedUser.moderationMeta?.limit || historyLimit}
+                    limitOptions={PAGE_SIZE_OPTIONS}
+                    isLoading={busy === `user-${selectedUser.profile.user_id}`}
+                    onChange={(page) =>
+                      openUser(selectedUser.profile.user_id, {
+                        filter: historyFilter,
+                        page,
+                        limit: historyLimit,
+                      })
+                    }
+                    onLimitChange={(limit) =>
+                      openUser(selectedUser.profile.user_id, {
+                        filter: historyFilter,
+                        page: 1,
+                        limit,
+                      })
+                    }
+                  />
+                </div>
+              ) : (
                 <p>No moderation history.</p>
+              )}
+              <h3>
+                Report history ({selectedUser.reportHistory?.length || 0})
+              </h3>
+              {selectedUser.reportHistory?.length ? (
+                <>
+                  {selectedUser.reportHistory.map((report) => (
+                    <p key={report.report_id}>
+                      <strong>{report.reason}</strong> · {report.status}
+                      <br />
+                      {report.description ||
+                        report.resolution_note ||
+                        "No details."}
+                      {report.created_at && (
+                        <>
+                          <br />
+                          {new Date(report.created_at).toLocaleString()}
+                        </>
+                      )}
+                    </p>
+                  ))}
+                  <Pagination
+                    currentPage={
+                      selectedUser.reportMeta?.currentPage || reportHistoryPage
+                    }
+                    totalPages={selectedUser.reportMeta?.totalPages || 0}
+                    totalItems={selectedUser.reportMeta?.totalItems || 0}
+                    limit={selectedUser.reportMeta?.limit || reportHistoryLimit}
+                    limitOptions={PAGE_SIZE_OPTIONS}
+                    isLoading={busy === `user-${selectedUser.profile.user_id}`}
+                    onChange={(page) =>
+                      openUser(selectedUser.profile.user_id, {
+                        filter: historyFilter,
+                        page: historyPage,
+                        limit: historyLimit,
+                        reportPage: page,
+                        reportLimit: reportHistoryLimit,
+                      })
+                    }
+                    onLimitChange={(limit) =>
+                      openUser(selectedUser.profile.user_id, {
+                        filter: historyFilter,
+                        page: historyPage,
+                        limit: historyLimit,
+                        reportPage: 1,
+                        reportLimit: limit,
+                      })
+                    }
+                  />
+                </>
+              ) : (
+                <p>No report history.</p>
               )}
             </div>
           </section>
