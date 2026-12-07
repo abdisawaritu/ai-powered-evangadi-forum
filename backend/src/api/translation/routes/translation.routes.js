@@ -6,6 +6,6 @@ import { authenticateUser } from "../../../middleware/authentication.js";
 
 const router = Router();
 
-router.post("/", authenticateUser, createTranslation);
+router.post("/", createTranslation);
 
 export default router;
