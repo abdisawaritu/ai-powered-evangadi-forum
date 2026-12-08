@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
 import multer from "multer";
+import express from "express";
 
 const BACKEND_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -20,6 +21,20 @@ export const avatarUploadRoot = () =>
     BACKEND_ROOT,
     process.env.AVATAR_UPLOAD_DIR?.trim() || "uploads/avatars",
   );
+
+/** Public URL prefix of uploaded avatars (stored in users.avatar_url). */
+export const AVATAR_PUBLIC_PATH = "/uploads/avatars";
+
+/**
+ * Serves avatars, and only avatars, from the folder uploads are written to.
+ * Other upload folders (such as private RAG PDFs) are never served.
+ */
+export const avatarStatic = () =>
+  express.static(avatarUploadRoot(), {
+    index: false,
+    dotfiles: "ignore",
+    fallthrough: true,
+  });
 
 const storage = multer.diskStorage({
   destination: async (req, file, cb) => {

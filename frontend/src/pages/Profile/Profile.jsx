@@ -12,19 +12,17 @@ import {
 import { useAuth } from "../../contexts/AuthContext";
 import { profileService } from "../../services/profile/profile.service.js";
 import { timeAgo } from "../../lib/utils";
+import { avatarSource } from "../../lib/userDisplay.js";
+import {
+  profileUpdatePayload,
+  validateProfileForm,
+} from "../../lib/profileForm.js";
 import styles from "./Profile.module.css";
 
 function getExcerpt(content) {
   return typeof content === "string" ? content.replace(/\s+/g, " ").trim() : "";
 }
 
-const API_BASE_URL =
-  import.meta.env?.VITE_API_BASE_URL || "http://localhost:3777";
-
-function resolveAvatarUrl(url) {
-  if (!url) return null;
-  return url.startsWith("/") ? `${API_BASE_URL}${url}` : url;
-}
 
 export default function Profile() {
   const { user, updateUser } = useAuth();
@@ -67,25 +65,9 @@ export default function Profile() {
     };
   }, [user?.id]);
 
-  const validate = () => {
-    if (form.firstName.trim().length < 2 || form.firstName.trim().length > 50)
-      return "First name must be between 2 and 50 characters.";
-    if (form.lastName.trim().length < 2 || form.lastName.trim().length > 50)
-      return "Last name must be between 2 and 50 characters.";
-    if (form.bio.length > 500) return "Bio must be 500 characters or fewer.";
-    if (form.avatarUrl.trim()) {
-      try {
-        const url = new URL(form.avatarUrl.trim());
-        if (url.protocol !== "http:" && url.protocol !== "https:")
-          return "Avatar must use an HTTP or HTTPS URL.";
-        if (form.avatarUrl.trim().length > 2048)
-          return "Avatar URL is too long.";
-      } catch {
-        return "Enter a valid avatar URL.";
-      }
-    }
-    return "";
-  };
+  // An uploaded picture is a server path, not a URL: it is only checked and
+  // sent when the field was changed (see profileForm.js).
+  const validate = () => validateProfileForm(form, data?.profile.avatarUrl);
 
   const save = async (event) => {
     event.preventDefault();
@@ -98,12 +80,9 @@ export default function Profile() {
     }
     setSaving(true);
     try {
-      const result = await profileService.updateProfile({
-        firstName: form.firstName.trim(),
-        lastName: form.lastName.trim(),
-        avatarUrl: form.avatarUrl.trim() || null,
-        bio: form.bio.trim() || null,
-      });
+      const result = await profileService.updateProfile(
+        profileUpdatePayload(form, data?.profile.avatarUrl),
+      );
       setData(result);
       const profile = result.profile;
       updateUser({
@@ -140,6 +119,7 @@ export default function Profile() {
         avatar: null,
         bio: profile.bio,
       });
+      setForm((current) => ({ ...current, avatarUrl: "" }));
       setSuccess("Profile picture removed.");
     } catch (removeError) {
       setError(removeError.message);
@@ -174,6 +154,10 @@ export default function Profile() {
         avatar: profile.avatarUrl,
         bio: profile.bio,
       });
+      setForm((current) => ({
+        ...current,
+        avatarUrl: profile.avatarUrl || "",
+      }));
       setSuccess("Profile picture updated.");
     } catch (uploadError) {
       setError(uploadError.message);
@@ -206,6 +190,10 @@ export default function Profile() {
         avatar: profile.avatarUrl,
         bio: profile.bio,
       });
+      setForm((current) => ({
+        ...current,
+        avatarUrl: profile.avatarUrl || "",
+      }));
       setSuccess("Profile picture updated.");
       setSelectedAvatar(null);
       setAvatarPreview("");
@@ -230,9 +218,7 @@ export default function Profile() {
     );
 
   const profile = data.profile;
-  const avatar =
-    resolveAvatarUrl(profile.avatarUrl) ||
-    `https://ui-avatars.com/api/?name=${encodeURIComponent(`${profile.firstName} ${profile.lastName}`)}&background=random`;
+  const avatar = avatarSource(profile);
 
   return (
     <div className={styles.profile}>
@@ -373,8 +359,12 @@ export default function Profile() {
           </div>
           <label>
             Avatar URL
+            {/* Text, not type="url": an uploaded picture is a server path
+                ("/uploads/avatars/…"), which the browser would refuse and so
+                block every save. validateProfileForm checks real changes. */}
             <input
-              type="url"
+              type="text"
+              inputMode="url"
               value={form.avatarUrl}
               maxLength={2048}
               placeholder="https://example.com/avatar.jpg"

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { authService } from "./../services/auth/auth.service";
 import { useNavigate } from "react-router-dom";
+import { mergeSessionUser } from "../lib/sessionUser.js";
 
 const AuthContext = createContext(undefined);
 
@@ -63,8 +64,10 @@ export function AuthProvider({ children }) {
       .getCurrentUser()
       .then((liveUser) => {
         if (!liveUser) return;
-        setUser(liveUser);
-        localStorage.setItem("user", JSON.stringify(liveUser));
+        // Keeps saved fields the live copy leaves out (see mergeSessionUser).
+        const nextUser = mergeSessionUser(authService.getStoredUser(), liveUser);
+        setUser(nextUser);
+        localStorage.setItem("user", JSON.stringify(nextUser));
       })
       .catch(() => {});
   }, []);

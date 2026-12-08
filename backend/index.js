@@ -4,7 +4,10 @@ import { mainRouter } from "./src/api/routes.js";
 import { errorHandler } from "./src/middleware/error-handler.js";
 import cors from "cors";
 import { parseTrustProxy } from "./src/utils/trust-proxy.js";
-import path from "path";
+import {
+  AVATAR_PUBLIC_PATH,
+  avatarStatic,
+} from "./src/api/profile/avatar.upload.config.js";
 
 const app = express();
 const port = process.env.PORT || 3777;
@@ -28,14 +31,11 @@ app.get("/health", (req, res) => {
 
 app.use("/api", mainRouter);
 
-app.use(errorHandler);
+// Profile pictures are public. Nothing else under uploads/ is served: RAG PDFs
+// are private and only reachable through the authenticated API.
+app.use(AVATAR_PUBLIC_PATH, avatarStatic());
 
-// Serve uploaded avatar files
-app.use(
-  "/uploads/avatars",
-  express.static(path.join(process.cwd(), "uploads", "avatars")),
-);
-app.use("/uploads", express.static(path.resolve(process.cwd(), "uploads")));
+app.use(errorHandler);
 
 // Start server
 const startServer = async () => {
