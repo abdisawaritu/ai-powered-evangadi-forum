@@ -90,16 +90,23 @@ export const getAdminOverviewService = async ({ actorRole } = {}) => {
     answerCount: await count(
       "SELECT COUNT(*) AS total FROM answers WHERE is_deleted=0",
     ),
-    documentCount: await count("SELECT COUNT(*) AS total FROM documents"),
     pendingReportCount: await count(
       "SELECT COUNT(*) AS total FROM reports WHERE status='pending'",
+    ),
+    underReviewReportCount: await count(
+      "SELECT COUNT(*) AS total FROM reports WHERE status='under_review'",
     ),
     resolvedReportCount: await count(
       "SELECT COUNT(*) AS total FROM reports WHERE status='resolved'",
     ),
   };
+  // Open = still needs a decision: waiting for a reviewer or being reviewed.
+  counts.openReportCount =
+    counts.pendingReportCount + counts.underReviewReportCount;
 
   if (isAdmin) {
+    // The document library is an administrator-only area.
+    counts.documentCount = await count("SELECT COUNT(*) AS total FROM documents");
     counts.userCount = await count("SELECT COUNT(*) AS total FROM users");
     counts.activeUserCount = await count(
       "SELECT COUNT(*) AS total FROM users WHERE account_status='active'",
@@ -324,15 +331,16 @@ export const updateAdminUserAccountStateService = async ({
 
   let suspendedUntil = null;
   let suspendedAt = null;
-  let suspensionReason = null;
-  if (state === "banned") {
-    suspensionReason =
-      String(reason || "")
-        .trim()
-        .slice(0, 255) || null;
-  } else {
-    suspensionReason = null;
-  }
+  // Ban and restoration reasons are optional free text; a suspension reason
+  // is required and checked by validateSuspension below.
+  const cleanedReason =
+    String(reason || "")
+      .trim()
+      .slice(0, 255) || null;
+  let suspensionReason = state === "banned" ? cleanedReason : null;
+  // A restoration clears the stored suspension reason, but the reason for
+  // restoring is kept in the audit record.
+  const restorationReason = state === "active" ? cleanedReason : null;
 
   return withTransaction(async (tx) => {
     const targetRows = await tx.execute(
@@ -400,11 +408,12 @@ export const updateAdminUserAccountStateService = async ({
       targetType: "user",
       targetId: parsedId,
       actionType: `account_${state}`,
-      note: suspensionReason,
+      note: state === "active" ? restorationReason : suspensionReason,
       metadata: {
         previousValue: target.account_status,
         newValue: state,
         state,
+        reason: state === "active" ? restorationReason : suspensionReason,
         suspensionDays: state === "suspended" ? Number(suspensionDays) : null,
         suspensionStartedAt: suspendedAt,
         suspensionEndsAt: suspendedUntil,
@@ -633,7 +642,10 @@ export const listAdminReportsService = async ({
 } = {}) => {
   const clauses = [];
   const params = [];
-  if (status) {
+  if (status === "open") {
+    // Reports that still need a decision, whether or not someone has claimed them.
+    clauses.push("r.status IN ('pending','under_review')");
+  } else if (status) {
     if (!["pending", "under_review", "resolved", "dismissed"].includes(status))
       throw new BadRequestError("Invalid report status");
     clauses.push("r.status = ?");
@@ -660,39 +672,92 @@ export const listAdminReportsService = async ({
     params.push(...filter.params);
   }
   const where = toWhere(clauses);
+  // One FROM for the count and the page, so every table the search filter or
+  // the selected columns name is joined in both.
+  const from = `FROM reports r
+     JOIN users reporter ON reporter.user_id = r.reporter_id
+     LEFT JOIN users resolver ON resolver.user_id = r.resolved_by
+     LEFT JOIN users under_reviewer ON under_reviewer.user_id = r.under_review_by
+     LEFT JOIN questions q ON r.target_type = 'question' AND q.question_id = r.target_id
+     LEFT JOIN users question_author ON question_author.user_id = q.user_id
+     LEFT JOIN answers answer_a ON r.target_type = 'answer' AND answer_a.answer_id = r.target_id
+     LEFT JOIN questions answer_q ON answer_q.question_id = answer_a.question_id
+     LEFT JOIN users answer_author ON answer_author.user_id = answer_a.user_id
+     LEFT JOIN users target_user ON r.target_type = 'user' AND target_user.user_id = r.target_id
+     ${where}`;
   return listPage({
     page,
     limit,
     params,
-    countSql: `SELECT COUNT(*) AS total
-     FROM reports r
-     JOIN users reporter ON reporter.user_id = r.reporter_id
-     LEFT JOIN questions q ON r.target_type = 'question' AND q.question_id = r.target_id
-     LEFT JOIN answers answer_a ON r.target_type = 'answer' AND answer_a.answer_id = r.target_id
-     LEFT JOIN users question_author ON q.user_id = question_author.user_id
-     LEFT JOIN users answer_author ON answer_a.user_id = answer_author.user_id
-     ${where}`,
+    countSql: `SELECT COUNT(*) AS total ${from}`,
     pageSql: `SELECT r.*, reporter.first_name AS reporter_first_name, reporter.last_name AS reporter_last_name,
             resolver.first_name AS resolver_first_name, resolver.last_name AS resolver_last_name,
             under_reviewer.first_name AS under_reviewer_first_name, under_reviewer.last_name AS under_reviewer_last_name,
             q.title AS question_title, q.content AS question_content,
             question_author.first_name AS question_author_first_name, question_author.last_name AS question_author_last_name,
             answer_a.content AS answer_content, answer_a.question_id AS answer_question_id,
+            answer_q.title AS answer_question_title,
             answer_author.first_name AS answer_author_first_name, answer_author.last_name AS answer_author_last_name,
             target_user.first_name AS target_first_name, target_user.last_name AS target_last_name,
             target_user.email AS target_email, target_user.role AS target_role,
             target_user.account_status AS target_account_status
-     FROM reports r
-     JOIN users reporter ON reporter.user_id = r.reporter_id
-     LEFT JOIN users resolver ON resolver.user_id = r.resolved_by
-     LEFT JOIN users under_reviewer ON under_reviewer.user_id = r.under_review_by
-     LEFT JOIN questions q ON r.target_type = 'question' AND q.question_id = r.target_id
-     LEFT JOIN answers answer_a ON r.target_type = 'answer' AND answer_a.answer_id = r.target_id
-     LEFT JOIN questions answer_q ON answer_a.question_id = answer_q.question_id
-     LEFT JOIN users target_user ON r.target_type = 'user' AND target_user.user_id = r.target_id
-     ${where}
+     ${from}
      ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'under_review' THEN 1 ELSE 2 END, r.created_at DESC, r.report_id DESC`,
   });
+};
+
+/** The acting user's current role and status, read inside the transaction. */
+const readActor = async (tx, actorId) => {
+  const rows = await tx.execute(
+    "SELECT user_id, role, account_status, first_name, last_name FROM users WHERE user_id=? LIMIT 1",
+    [actorId],
+  );
+  return rows[0];
+};
+
+const isActiveAdmin = (actor) =>
+  actor?.role === "admin" && actor.account_status === "active";
+
+const cleanNote = (note) =>
+  String(note || "")
+    .trim()
+    .slice(0, 500) || null;
+
+/** Marks a pending report as under review by the actor, with an audit entry. */
+const claimReport = async ({ tx, report, actorId, note }) => {
+  if (report.status !== "pending")
+    throw new ConflictError("Report is no longer pending");
+  const claimed = await tx.execute(
+    `UPDATE reports SET status='under_review', under_review_by=?, under_review_at=CURRENT_TIMESTAMP
+     WHERE report_id=? AND status='pending'`,
+    [actorId, report.report_id],
+  );
+  if (!claimed.affectedRows)
+    throw new ConflictError("Report was claimed by another moderator");
+
+  await writeAuditLog({
+    actorId,
+    targetType: report.target_type,
+    targetId: report.target_id,
+    actionType: "report_claimed",
+    note: cleanNote(note),
+    metadata: {
+      reportId: Number(report.report_id),
+      previousValue: "pending",
+      newValue: "under_review",
+    },
+    executor: tx,
+  });
+
+  const actor = await readActor(tx, actorId);
+  return {
+    reportId: Number(report.report_id),
+    status: "under_review",
+    action: "none",
+    underReviewBy: Number(actorId),
+    underReviewerFirstName: actor?.first_name ?? null,
+    underReviewerLastName: actor?.last_name ?? null,
+  };
 };
 
 export const resolveAdminReportService = async ({
@@ -733,25 +798,24 @@ export const resolveAdminReportService = async ({
     const report = rows[0];
 
     if (status === "under_review") {
-      if (report.status !== "pending")
-        throw new ConflictError("Report is no longer pending");
-      const claimed = await tx.execute(
-        `UPDATE reports SET status='under_review', under_review_by=?, under_review_at=CURRENT_TIMESTAMP
-         WHERE report_id=? AND status='pending'`,
-        [actorId, parsedId],
-      );
-      if (!claimed.affectedRows)
-        throw new ConflictError("Report was claimed by another moderator");
-      return { reportId: parsedId, status: "under_review", action: "none" };
+      return claimReport({ tx, report, actorId, note });
     }
 
     if (!["pending", "under_review"].includes(report.status))
       throw new ConflictError("Report has already been processed");
+
+    // A report claimed by someone else can only be decided by an active
+    // administrator, and the override is recorded in the audit entry.
+    let overriddenClaimBy = null;
     if (
       report.status === "under_review" &&
       Number(report.under_review_by) !== Number(actorId)
-    )
-      throw new ConflictError("Another moderator is reviewing this report");
+    ) {
+      const actor = await readActor(tx, actorId);
+      if (!isActiveAdmin(actor))
+        throw new ConflictError("Another moderator is reviewing this report");
+      overriddenClaimBy = Number(report.under_review_by) || null;
+    }
 
     if (
       report.target_type === "question" &&
@@ -907,12 +971,80 @@ export const resolveAdminReportService = async ({
         previousValue: report.status,
         newValue: status,
         action,
+        ...(overriddenClaimBy ? { overriddenClaimBy } : {}),
         ...(suspensionAuditMeta || {}),
       },
       executor: tx,
     });
 
     return { reportId: parsedId, status, action };
+  });
+};
+
+/**
+ * Gives up the claim on a report under review, so it is pending again.
+ * The reviewer who claimed it may release it; an active administrator may
+ * release anyone's claim (an override, recorded in the audit entry).
+ */
+export const releaseAdminReportClaimService = async ({
+  reportId,
+  actorId,
+  note,
+}) => {
+  const parsedId = Number(reportId);
+  if (!Number.isInteger(parsedId) || parsedId < 1)
+    throw new BadRequestError("Invalid report ID");
+
+  return withTransaction(async (tx) => {
+    const rows = await tx.execute(
+      "SELECT * FROM reports WHERE report_id = ? LIMIT 1 FOR UPDATE",
+      [parsedId],
+    );
+    if (!rows.length) throw new NotFoundError("Report not found");
+    const report = rows[0];
+    if (report.status !== "under_review")
+      throw new ConflictError("Report is not under review");
+
+    const claimedBy = Number(report.under_review_by) || null;
+    const isOwnClaim = claimedBy === Number(actorId);
+    if (!isOwnClaim) {
+      const actor = await readActor(tx, actorId);
+      if (!isActiveAdmin(actor))
+        throw new ForbiddenError(
+          "Only the reviewer or an administrator can release this report",
+        );
+    }
+
+    const released = await tx.execute(
+      `UPDATE reports SET status='pending', under_review_by=NULL, under_review_at=NULL
+       WHERE report_id=? AND status='under_review'`,
+      [parsedId],
+    );
+    if (!released.affectedRows)
+      throw new ConflictError("Report is not under review");
+
+    await writeAuditLog({
+      actorId,
+      targetType: report.target_type,
+      targetId: report.target_id,
+      actionType: "report_released",
+      note: cleanNote(note),
+      metadata: {
+        reportId: parsedId,
+        previousValue: "under_review",
+        newValue: "pending",
+        releasedClaimOf: claimedBy,
+        override: !isOwnClaim,
+      },
+      executor: tx,
+    });
+
+    return {
+      reportId: parsedId,
+      status: "pending",
+      underReviewBy: null,
+      override: !isOwnClaim,
+    };
   });
 };
 
@@ -942,7 +1074,7 @@ export const deleteAdminQuestionService = async ({
       );
 
     const rows = await tx.execute(
-      "SELECT question_id FROM questions WHERE question_id=? LIMIT 1 FOR UPDATE",
+      "SELECT question_id, moderation_status, is_deleted FROM questions WHERE question_id=? LIMIT 1 FOR UPDATE",
       [parsedId],
     );
     if (!rows.length) throw new NotFoundError("Question not found");
@@ -964,6 +1096,7 @@ export const deleteAdminQuestionService = async ({
       note,
       metadata: {
         previousValue: rows[0].moderation_status,
+        previousIsDeleted: Boolean(Number(rows[0].is_deleted)),
         newValue: "permanently_deleted",
         action: "permanent_delete",
         confirmation: true,
@@ -1001,7 +1134,7 @@ export const deleteAdminAnswerService = async ({
       );
 
     const rows = await tx.execute(
-      "SELECT answer_id FROM answers WHERE answer_id=? LIMIT 1 FOR UPDATE",
+      "SELECT answer_id, moderation_status, is_deleted FROM answers WHERE answer_id=? LIMIT 1 FOR UPDATE",
       [parsedId],
     );
     if (!rows.length) throw new NotFoundError("Answer not found");
@@ -1014,6 +1147,7 @@ export const deleteAdminAnswerService = async ({
       note,
       metadata: {
         previousValue: rows[0].moderation_status,
+        previousIsDeleted: Boolean(Number(rows[0].is_deleted)),
         newValue: "permanently_deleted",
         action: "permanent_delete",
         confirmation: true,
@@ -1024,6 +1158,9 @@ export const deleteAdminAnswerService = async ({
     return { answerId: parsedId, deleted: true, permanent: true };
   });
 };
+
+/** The user detail lists only this many of a user's latest questions and answers. */
+const USER_DETAIL_CONTENT_LIMIT = 50;
 
 export const getAdminUserDetailService = async ({
   userId,
@@ -1048,7 +1185,7 @@ export const getAdminUserDetailService = async ({
   const questions = await safeExecute(
     `SELECT question_id, question_hash, title, content, moderation_status,
             is_deleted, created_at, updated_at
-     FROM questions WHERE user_id=? ORDER BY created_at DESC LIMIT 50`,
+     FROM questions WHERE user_id=? ORDER BY created_at DESC LIMIT ${USER_DETAIL_CONTENT_LIMIT}`,
     [parsedId],
   );
   const answers = await safeExecute(
@@ -1057,24 +1194,46 @@ export const getAdminUserDetailService = async ({
             q.title AS question_title
      FROM answers a
      JOIN questions q ON q.question_id=a.question_id
-     WHERE a.user_id=? ORDER BY a.created_at DESC LIMIT 50`,
+     WHERE a.user_id=? ORDER BY a.created_at DESC LIMIT ${USER_DETAIL_CONTENT_LIMIT}`,
     [parsedId],
   );
+  // Totals, so the screen can say when only the latest items are shown.
+  const questionTotal = Number(
+    (
+      await safeExecute(
+        "SELECT COUNT(*) AS total FROM questions WHERE user_id=?",
+        [parsedId],
+      )
+    )?.[0]?.total ?? questions.length,
+  );
+  const answerTotal = Number(
+    (
+      await safeExecute(
+        "SELECT COUNT(*) AS total FROM answers a WHERE a.user_id=?",
+        [parsedId],
+      )
+    )?.[0]?.total ?? answers.length,
+  );
 
+  // Everything that happened to this account (status and role changes, which
+  // are logged with the user's id as target) or to content they wrote.
+  // Report actions are logged against the reported content or profile, so
+  // they are covered by the same conditions.
   const ownershipClause = `(
-    (l.target_type='user' AND l.target_id=?)
+    (l.target_type IN ('user','role') AND l.target_id=?)
     OR (l.target_type='question' AND l.target_id IN
       (SELECT question_id FROM questions WHERE user_id=?))
     OR (l.target_type='answer' AND l.target_id IN
       (SELECT answer_id FROM answers WHERE user_id=?))
-    OR (l.action_type LIKE 'report_%' AND l.target_type='user' AND l.target_id=?)
   )`;
-  const ownershipParams = [parsedId, parsedId, parsedId, parsedId];
+  const ownershipParams = [parsedId, parsedId, parsedId];
   const clauses = [ownershipClause];
   const params = [...ownershipParams];
 
   if (historyFilter === "account") {
-    clauses.push("l.target_type='user'");
+    clauses.push("l.target_type IN ('user','role')");
+  } else if (historyFilter === "role") {
+    clauses.push("l.action_type='role_changed'");
   } else if (historyFilter === "suspension") {
     clauses.push("l.action_type='account_suspended'");
   } else if (historyFilter === "ban") {
@@ -1176,6 +1335,9 @@ export const getAdminUserDetailService = async ({
     profile: users[0],
     questions,
     answers,
+    questionTotal,
+    answerTotal,
+    contentLimit: USER_DETAIL_CONTENT_LIMIT,
     moderationHistory,
     moderationMeta,
     reportHistory,

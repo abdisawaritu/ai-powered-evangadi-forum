@@ -136,16 +136,50 @@ To undo it (only if no code depends on it yet): drop `auth_tokens`, then drop th
 
 ## Moderation report and audit hardening
 
-Existing databases must apply:
+Existing databases must apply, in this order (after 007 and `008_answer_comments.sql`):
 
 ```text
-backend/db/migrations/008_admin_moderation_hardening.sql
-backend/db/migrations/009_audit_append_only.sql
+backend/db/migrations/009_admin_moderation_hardening.sql
+backend/db/migrations/010_audit_append_only.sql
+backend/db/migrations/011_audit_actor_restrict.sql
 ```
 
-The first migration adds report review lifecycle columns and moderation indexes. The second adds database triggers that reject updates and deletions of moderation audit records, preserving append-only audit history.
+- **009** adds the report review lifecycle (`reports.status` gains `under_review`,
+  plus `under_review_by` and `under_review_at`) and moderation indexes. Without it the
+  admin Reports tab fails with an unknown-column error.
+- **010** adds triggers that reject any update or deletion of `moderation_audit_logs`
+  rows, so the moderation history is append-only.
+- **011** changes `moderation_audit_logs.actor_id` from `ON DELETE CASCADE` to
+  `ON DELETE RESTRICT`. MySQL does not run triggers for cascaded deletes, so without it
+  deleting a user would silently remove the audit entries they wrote. After 011 a user
+  who has audit entries cannot be deleted: ban the account instead. (The application
+  never deletes users.)
+
+These files were first published as `008_admin_moderation_hardening.sql` and
+`009_audit_append_only.sql`; they were renumbered because `008_answer_comments.sql`
+already used 008. The project has no migration-tracking table, so nothing records the
+old names. All three files are **safe to run again**, so a database that ran the old
+files can simply run 009–011.
+
+**Privileges:** ALTER, INDEX, REFERENCES and TRIGGER on the forum database. When
+binary logging is on (`SELECT @@log_bin` returns 1), MySQL 5.7 also needs SUPER for
+`CREATE TRIGGER`, or the server setting `log_bin_trust_function_creators = 1`.
+
+**Take a backup first**, then apply them with the `mysql` client against the database
+named in `backend/.env`:
 
 ```bash
-mysql -u <user> -p <database> < backend/db/migrations/008_admin_moderation_hardening.sql
-mysql -u <user> -p <database> < backend/db/migrations/009_audit_append_only.sql
+mysqldump -u <user> -p --single-transaction --routines --triggers <database> > backup-before-009.sql
+mysql -u <user> -p <database> < backend/db/migrations/009_admin_moderation_hardening.sql
+mysql -u <user> -p <database> < backend/db/migrations/010_audit_append_only.sql
+mysql -u <user> -p <database> < backend/db/migrations/011_audit_actor_restrict.sql
+```
+
+Check the result:
+
+```sql
+SHOW COLUMNS FROM reports LIKE 'under_review%';      -- 2 rows
+SHOW TRIGGERS LIKE 'moderation_audit_logs';           -- 2 triggers
+SELECT delete_rule FROM information_schema.referential_constraints
+WHERE constraint_schema = DATABASE() AND table_name = 'moderation_audit_logs'; -- RESTRICT
 ```
