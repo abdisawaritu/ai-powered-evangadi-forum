@@ -134,6 +134,16 @@ SELECT COUNT(*) AS users, SUM(email_verified_at IS NOT NULL) AS verified FROM us
 
 To undo it (only if no code depends on it yet): drop `auth_tokens`, then drop the two `users` columns.
 
+## User profile fields
+
+Existing databases must apply:
+
+```text
+backend/db/migrations/012_user_profile.sql
+```
+
+This adds only `users.avatar_url` and `users.bio`. It is safe to run more than once and does not copy or change email, password, role, account status, or authentication fields.
+
 ## Moderation report and audit hardening
 
 Existing databases must apply, in this order (after 007 and `008_answer_comments.sql`):
