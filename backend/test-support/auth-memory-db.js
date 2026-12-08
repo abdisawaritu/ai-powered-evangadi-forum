@@ -21,7 +21,9 @@ const SQL = {
   login:
     "SELECT user_id, first_name, last_name, email, password_hash, role, account_status, suspended_until, email_verified_at, token_version FROM users WHERE email = ? LIMIT 1",
   clearSuspension:
-    "UPDATE users SET account_status = 'active', suspended_until = NULL, suspension_reason = NULL WHERE user_id = ?",
+    "UPDATE users SET account_status = 'active', suspended_until = NULL, suspension_reason = NULL WHERE user_id = ? AND account_status = 'suspended'",
+  insertAudit:
+    "INSERT INTO moderation_audit_logs (actor_id, target_type, target_id, action_type, note, metadata) VALUES (?, ?, ?, ?, ?, ?)",
   authenticate:
     "SELECT account_status, suspended_until, email_verified_at, token_version FROM users WHERE user_id = ? LIMIT 1",
   me: "SELECT user_id, first_name, last_name, email, role, account_status, email_verified_at FROM users WHERE user_id = ? LIMIT 1",
@@ -38,7 +40,7 @@ const SQL = {
 
 export const createAuthMemoryDb = ({ now } = {}) => {
   const tokenDb = createAuthTokenMemoryDb({ users: [], now });
-  const state = { users: new Map(), nextUserId: 1 };
+  const state = { users: new Map(), nextUserId: 1, audit: [] };
   const log = { statements: [], transactions: 0, commits: 0, rollbacks: 0, released: 0 };
   const failures = [];
   let snapshot = null;
@@ -84,8 +86,14 @@ export const createAuthMemoryDb = ({ now } = {}) => {
         return [byEmail(params[0]) ? [{ ...byEmail(params[0]) }] : []];
       case SQL.clearSuspension: {
         const user = find(params[0]);
+        if (!user || user.account_status !== "suspended") return [{ affectedRows: 0 }];
         Object.assign(user, { account_status: "active", suspended_until: null });
         return [{ affectedRows: 1 }];
+      }
+      case SQL.insertAudit: {
+        const [actor_id, target_type, target_id, action_type, note, metadata] = params;
+        state.audit.push({ actor_id, target_type, target_id, action_type, note, metadata: JSON.parse(metadata) });
+        return [{ insertId: state.audit.length, affectedRows: 1 }];
       }
       case SQL.authenticate: {
         const user = find(params[0]);
@@ -138,6 +146,7 @@ export const createAuthMemoryDb = ({ now } = {}) => {
   const copy = () => ({
     users: new Map([...state.users].map(([id, u]) => [id, { ...u }])),
     nextUserId: state.nextUserId,
+    audit: [...state.audit],
     tokens: tokenDb.state.tokens.map((t) => ({ ...t })),
     nextTokenId: tokenDb.state.nextTokenId,
   });
@@ -157,6 +166,7 @@ export const createAuthMemoryDb = ({ now } = {}) => {
       if (snapshot) {
         state.users = snapshot.users;
         state.nextUserId = snapshot.nextUserId;
+        state.audit = snapshot.audit;
         tokenDb.state.tokens = snapshot.tokens;
         tokenDb.state.nextTokenId = snapshot.nextTokenId;
       }
@@ -220,6 +230,7 @@ export const createAuthMemoryDb = ({ now } = {}) => {
     reset() {
       state.users = new Map();
       state.nextUserId = 1;
+      state.audit = [];
       tokenDb.state.users.clear();
       tokenDb.reset();
       failures.length = 0;

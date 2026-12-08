@@ -36,8 +36,14 @@ export const createReportService = async ({
 
   const [table, key, ownerKey] = lookup;
   const selectColumns = ownerKey ? `${key}, ${ownerKey}` : key;
+  // Questions and answers can only be reported while they are public: hidden
+  // or removed content has already been dealt with.
+  const visibleOnly =
+    targetType === "user"
+      ? ""
+      : " AND moderation_status = 'visible' AND is_deleted = 0";
   const targets = await safeExecute(
-    `SELECT ${selectColumns} FROM ${table} WHERE ${key} = ? LIMIT 1`,
+    `SELECT ${selectColumns} FROM ${table} WHERE ${key} = ?${visibleOnly} LIMIT 1`,
     [parsedTargetId],
   );
   if (!targets.length) throw new NotFoundError("Reported content not found");

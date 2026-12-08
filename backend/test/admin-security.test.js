@@ -54,6 +54,9 @@ let questions;
 let answers;
 let queries;
 let writes;
+// Moderation state of answer 5 and question 10 (the content the moderation
+// tests act on); UPDATE statements change it, like the real tables.
+let contentState;
 
 const account = (id, role) => ({
   user_id: id,
@@ -121,6 +124,11 @@ const fakeExecute = async (rawSql, params = []) => {
         suspended_until: until,
       });
     }
+    const contentUpdate = sql.match(/^UPDATE (answers|questions) SET moderation_status = ?/);
+    if (contentUpdate) {
+      const [status, , , , id] = params;
+      contentState[`${contentUpdate[1]}:${id}`] = status;
+    }
     const reportRows = applyReportWrite(sql, params);
     if (reportRows !== null) {
       // A write that matched no row changed nothing: keep it out of `writes`.
@@ -157,13 +165,69 @@ const fakeExecute = async (rawSql, params = []) => {
   }
   if (
     sql.startsWith(
-      "SELECT answer_id, moderation_status, is_deleted FROM answers",
+      "SELECT answer_id, user_id, moderation_status, is_deleted FROM answers",
     )
   ) {
+    const status = contentState[`answers:${Number(params[0])}`];
     return [
-      Number(params[0]) === 5
-        ? [{ answer_id: 5, moderation_status: "visible", is_deleted: 0 }]
+      status
+        ? [
+            {
+              answer_id: Number(params[0]),
+              user_id: USER,
+              moderation_status: status,
+              is_deleted: status === "deleted" ? 1 : 0,
+            },
+          ]
         : [],
+    ];
+  }
+  if (
+    sql.startsWith(
+      "SELECT question_id, user_id, moderation_status, is_deleted FROM questions",
+    )
+  ) {
+    const status = contentState[`questions:${Number(params[0])}`];
+    return [
+      status
+        ? [
+            {
+              question_id: Number(params[0]),
+              user_id: USER,
+              moderation_status: status,
+              is_deleted: status === "deleted" ? 1 : 0,
+            },
+          ]
+        : [],
+    ];
+  }
+  // Author of reported content (questions/answers maps, then answer 5).
+  const author = sql.match(/^SELECT user_id AS author_id FROM (questions|answers)/);
+  if (author) {
+    const row = (author[1] === "questions" ? questions : answers).get(params[0]);
+    if (row) return [[{ author_id: row.user_id }]];
+    return [author[1] === "answers" && Number(params[0]) === 5 ? [{ author_id: USER }] : []];
+  }
+  if (sql.startsWith("SELECT COUNT(*) AS total FROM answer_comments WHERE answer_id=?")) {
+    return [[{ total: 2 }]];
+  }
+  if (sql.startsWith("SELECT q.question_id, q.question_hash")) return [[]];
+  if (sql.startsWith("SELECT d.document_id, d.user_id, d.title")) {
+    return [[{ document_id: 1, user_id: USER, title: "Guide", status: "ready" }]];
+  }
+  if (sql.startsWith("SELECT l.*, actor.first_name")) {
+    return [
+      [
+        {
+          log_id: 1,
+          actor_id: ADMIN,
+          action_type: "question_hidden",
+          target_type: "question",
+          target_id: 10,
+          email: "user1@example.com",
+          metadata: {},
+        },
+      ],
     ];
   }
   if (
@@ -280,6 +344,7 @@ beforeEach(() => {
   ]);
   queries = [];
   writes = [];
+  contentState = { "answers:5": "visible", "questions:10": "visible" };
 });
 
 // A token as it would have been issued while the account was still active.
@@ -327,7 +392,7 @@ const ADMIN_PROTECTED = {
 
 test("moderator cannot ban or suspend an administrator through report review", async () => {
   for (const [action, extra] of [
-    ["ban", {}],
+    ["ban", { note: "Policy violation" }],
     ["suspend", { suspensionDays: 7, note: "Policy violation" }],
   ]) {
     const res = await review(MODERATOR, action, extra);
@@ -404,7 +469,7 @@ test("moderator can still ban or suspend a regular user", async () => {
 });
 
 test("administrator keeps both ways of moderating accounts", async () => {
-  const viaReport = await review(OTHER_ADMIN, "ban");
+  const viaReport = await review(OTHER_ADMIN, "ban", { note: "Policy violation" });
   assert.equal(viaReport.status, 200, JSON.stringify(viaReport.body));
   assert.equal(users.get(ADMIN).account_status, "banned");
 
@@ -433,7 +498,10 @@ test("administrator still cannot suspend or ban their own account", async () => 
 
 test("changing the status of a user that does not exist returns 404", async () => {
   reports.set(1, userReport(404));
-  assert.equal((await review(MODERATOR, "ban")).status, 404);
+  assert.equal(
+    (await review(MODERATOR, "ban", { note: "Policy violation" })).status,
+    404,
+  );
   assert.equal(
     (await setAccountState(ADMIN, 404, { state: "banned" })).status,
     404,
@@ -1010,4 +1078,240 @@ test("restoring an account keeps the reason in the audit log only", async () => 
   );
   assert.equal(insert.params[4], "Appeal accepted");
   assert.equal(JSON.parse(insert.params[5]).reason, "Appeal accepted");
+});
+
+// ---------------------------------------------------------------------------
+// 8. Assessment fixes: no-op changes, staff accounts, reasons, authors,
+//    self-review, privacy, documents, filters, route order
+// ---------------------------------------------------------------------------
+
+const moderate = (actorId, kind, id, action) =>
+  request("PATCH", `/admin/${kind}/${id}/moderation`, {
+    token: tokenFor(actorId),
+    body: { action, note: "Reason given by the moderator" },
+  });
+
+test("moderating content into the state it already has is refused and not audited", async () => {
+  for (const [kind, id] of [
+    ["questions", 10],
+    ["answers", 5],
+  ]) {
+    const res = await moderate(MODERATOR, kind, id, "visible");
+    assert.equal(res.status, 409, kind);
+    assert.match(res.body.msg, /already visible/);
+  }
+  contentState["answers:5"] = "deleted";
+  const removed = await moderate(ADMIN, "answers", 5, "deleted");
+  assert.equal(removed.status, 409);
+  assert.match(removed.body.msg, /already removed/);
+  assert.deepEqual(writes, []);
+});
+
+test("a role or account change that changes nothing is refused; re-suspending is allowed", async () => {
+  const sameRole = await request("PATCH", `/admin/users/${USER}/role`, {
+    token: tokenFor(ADMIN),
+    body: { role: "user" },
+  });
+  assert.equal(sameRole.status, 409);
+
+  const alreadyActive = await setAccountState(ADMIN, USER, { state: "active" });
+  assert.equal(alreadyActive.status, 409);
+  assert.deepEqual(writes, []);
+
+  users.get(USER).account_status = "suspended";
+  const extend = await setAccountState(ADMIN, USER, {
+    state: "suspended",
+    suspensionDays: 14,
+    reason: "Extended after review",
+  });
+  assert.equal(extend.status, 200);
+});
+
+test("the last active administrator check reads the admins with a lock", async () => {
+  await setAccountState(OTHER_ADMIN, ADMIN, { state: "banned", reason: "Test" });
+  const countSql = queries.find((sql) =>
+    sql.includes("COUNT(*) AS total FROM users WHERE role='admin'"),
+  );
+  assert.match(countSql, /FOR UPDATE$/);
+});
+
+test("a moderator cannot suspend or ban another moderator through a report; an admin can", async () => {
+  withSecondModerator();
+  for (const [action, extra] of [
+    ["ban", { note: "Abusive messages" }],
+    ["suspend", { suspensionDays: 3, note: "Abusive messages" }],
+  ]) {
+    reports.set(1, userReport(SECOND_MODERATOR));
+    const res = await review(MODERATOR, action, extra);
+    assert.equal(res.status, 403, action);
+    assert.deepEqual(res.body, {
+      msg: "Only an administrator can suspend or ban a moderator",
+    });
+  }
+  assert.deepEqual(writes, []);
+  assert.equal(users.get(SECOND_MODERATOR).account_status, "active");
+
+  reports.set(1, userReport(SECOND_MODERATOR));
+  const byAdmin = await review(ADMIN, "ban", { note: "Abusive messages" });
+  assert.equal(byAdmin.status, 200);
+  assert.equal(users.get(SECOND_MODERATOR).account_status, "banned");
+});
+
+test("a ban from a report needs a reason, which becomes the stored ban reason", async () => {
+  reports.set(1, userReport(USER));
+  const missing = await review(MODERATOR, "ban");
+  assert.equal(missing.status, 400);
+  assert.deepEqual(writes, []);
+
+  const res = await review(MODERATOR, "ban", { note: "Spam in every thread" });
+  assert.equal(res.status, 200);
+  const update = writes.find((w) => w.sql.startsWith("UPDATE users"));
+  assert.equal(update.params[2], "Spam in every thread");
+});
+
+test("content audit entries carry the author, so history survives a permanent delete", async () => {
+  await moderate(MODERATOR, "answers", 5, "hidden");
+  assert.equal(auditWrites()[0].metadata.authorId, USER);
+
+  writes = [];
+  reports.set(1, {
+    report_id: 1,
+    status: "pending",
+    target_type: "answer",
+    target_id: 20,
+    under_review_by: null,
+  });
+  await claim(MODERATOR);
+  assert.equal(auditWrites()[0].metadata.authorId, USER);
+
+  writes = [];
+  const del = await request("DELETE", "/admin/answers/5", {
+    token: tokenFor(ADMIN),
+    body: { confirmation: "PERMANENTLY DELETE", note: "Spam" },
+  });
+  assert.equal(del.status, 200);
+  const [audit] = auditWrites();
+  assert.equal(audit.metadata.authorId, USER);
+  assert.equal(audit.metadata.deletedCommentCount, 2);
+
+  queries = [];
+  await request("GET", `/admin/users/${USER}`, { token: tokenFor(ADMIN) });
+  const historySql = queries.find((sql) =>
+    sql.startsWith("SELECT COUNT(*) AS total FROM moderation_audit_logs l"),
+  );
+  assert.match(historySql, /JSON_EXTRACT\(l\.metadata,'\$\.authorId'\) = \?/);
+  assert.match(historySql, /CONCAT\(l\.target_type,'_permanently_deleted'\)/);
+  const reportSql = queries.find((sql) =>
+    sql.includes("COUNT(*) AS total FROM reports r"),
+  );
+  assert.match(reportSql, /CONCAT\(r\.target_type,'_permanently_deleted'\)/);
+});
+
+test("a moderator cannot review a report they filed; an administrator can, and it is recorded", async () => {
+  reports.set(1, { ...userReport(USER), reporter_id: MODERATOR });
+  assert.equal((await claim(MODERATOR)).status, 403);
+  const decide = await request("PATCH", "/admin/reports/1/review", {
+    token: tokenFor(MODERATOR),
+    body: { status: "dismissed", action: "none", note: "Not a violation" },
+  });
+  assert.equal(decide.status, 403);
+  assert.deepEqual(writes, []);
+
+  reports.set(1, { ...userReport(USER), reporter_id: ADMIN });
+  const own = await claim(ADMIN);
+  assert.equal(own.status, 200);
+  assert.equal(auditWrites()[0].metadata.ownReport, true);
+});
+
+test("one report can be listed by id", async () => {
+  const res = await request("GET", "/admin/reports?reportId=7", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(res.status, 200);
+  const listSql = queries.find((sql) => sql.startsWith("SELECT r.*"));
+  assert.match(listSql, /r\.report_id = \?/);
+  const bad = await request("GET", "/admin/reports?reportId=abc", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(bad.status, 400);
+});
+
+test("moderators get no email addresses and no account-administration audit entries", async () => {
+  const asModerator = await request("GET", "/admin/audit-logs", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(asModerator.status, 200);
+  assert.ok(!("email" in asModerator.body.data[0]));
+  const modSql = queries.find((sql) => sql.startsWith("SELECT l.*"));
+  assert.match(modSql, /l\.target_type <> 'role' AND l\.action_type NOT LIKE 'account\\_%'/);
+
+  queries = [];
+  const asAdmin = await request("GET", "/admin/audit-logs", {
+    token: tokenFor(ADMIN),
+  });
+  assert.equal(asAdmin.body.data[0].email, "user1@example.com");
+  assert.doesNotMatch(
+    queries.find((sql) => sql.startsWith("SELECT l.*")),
+    /target_type <> 'role'/,
+  );
+
+  queries = [];
+  await request("GET", "/admin/overview", { token: tokenFor(MODERATOR) });
+  assert.match(
+    queries.find((sql) => sql.includes("FROM moderation_audit_logs l JOIN users u")),
+    /target_type <> 'role'/,
+  );
+});
+
+test("the documents list covers every user's documents and is for administrators", async () => {
+  const res = await request("GET", "/admin/documents", { token: tokenFor(ADMIN) });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data[0].user_id, USER);
+  assert.equal(
+    (await request("GET", "/admin/documents", { token: tokenFor(MODERATOR) })).status,
+    403,
+  );
+});
+
+test("expired suspensions count as active in the overview and the users filter", async () => {
+  await request("GET", "/admin/overview", { token: tokenFor(ADMIN) });
+  const suspended = queries.find((sql) =>
+    sql.startsWith("SELECT COUNT(*) AS total FROM users WHERE account_status='suspended'"),
+  );
+  assert.match(suspended, /suspended_until > NOW\(\)/);
+
+  queries = [];
+  await request("GET", "/admin/users?status=active", { token: tokenFor(ADMIN) });
+  assert.match(
+    queries.find((sql) => sql.startsWith("SELECT COUNT(*) AS total FROM users")),
+    /suspended_until <= NOW\(\)/,
+  );
+});
+
+test("the question and answer lists filter by moderation status", async () => {
+  const res = await request("GET", "/admin/questions?status=hidden", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(res.status, 200);
+  assert.ok(queries.some((sql) => sql.includes("q.moderation_status = ?")));
+  const bad = await request("GET", "/admin/answers?status=archived", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(bad.status, 400);
+});
+
+test("access is checked before input: a non-admin gets 403 even with invalid input", async () => {
+  for (const [method, path, body] of [
+    ["PATCH", `/admin/users/${USER}/role`, { role: "superuser" }],
+    ["PATCH", `/admin/users/${USER}/account-state`, { state: "frozen" }],
+    ["DELETE", "/admin/answers/5", {}],
+  ]) {
+    const res = await request(method, path, { token: tokenFor(MODERATOR), body });
+    assert.equal(res.status, 403, path);
+  }
+  const res = await request("PATCH", "/admin/answers/5/moderation", {
+    token: tokenFor(USER),
+    body: { action: "vanish" },
+  });
+  assert.equal(res.status, 403);
 });

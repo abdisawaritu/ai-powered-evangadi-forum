@@ -574,3 +574,76 @@
     min-height: 5rem;
   }
 }
+
+/* Report status pill in the reports list. */
+.reportStatus {
+  justify-self: start;
+  border-radius: 999px;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+  text-transform: capitalize;
+  background: var(--surface-container-low);
+}
+.report_pending {
+  color: #92400e;
+  background: #fef3c7;
+}
+.report_under_review {
+  color: #1e40af;
+  background: #dbeafe;
+}
+.report_resolved {
+  color: #166534;
+  background: #dcfce7;
+}
+.report_dismissed {
+  color: var(--text-secondary);
+  background: var(--surface-container-low);
+}
+.staleClaim {
+  color: #b91c1c;
+  font-weight: var(--font-bold);
+}
+/* Actions row inside a dialog (report decisions, profile account actions). */
+.modalActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  padding: var(--spacing-md) var(--spacing-lg);
+  border-top: 1px solid var(--border);
+}
+.modalBody .modalActions {
+  padding: var(--spacing-sm) 0;
+  border-top: none;
+}
+/* A link-looking button, used for names that open a profile. */
+.textButton {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.textButton:hover {
+  text-decoration: underline;
+}
+/* Moderation state of a question or answer. */
+.contentStatus {
+  border-radius: 999px;
+  padding: 0.05rem 0.4rem;
+  font-size: 0.7rem;
+  background: var(--surface-container-low);
+}
+.notPublic {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+/* Readable audit metadata, one fact per line. */
+.metadataList {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}

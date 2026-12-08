@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ShieldCheck,
@@ -13,7 +13,18 @@ import { useAuth } from "../../contexts/AuthContext";
 import Pagination from "../../components/Pagination/Pagination.jsx";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from "../../lib/pagination.js";
 import { adminService } from "../../services/admin/admin.service.js";
-import { ragService } from "../../services/rag/rag.service.js";
+import {
+  ACTION_OPTIONS,
+  accountStatusLabel,
+  actionLabel,
+  canActOnAccount,
+  contentStatusLabel,
+  formatMetadata,
+  isAccountAdministration,
+  isPublicContent,
+  isStaleClaim,
+  reportAccess as reportAccessFor,
+} from "./adminHelpers.js";
 import styles from "./Admin.module.css";
 
 const TABS = [
@@ -44,6 +55,8 @@ const PAGED_TABS = {
   users: (params) => adminService.getUsers(params),
   questions: (params) => adminService.getQuestions(params),
   answers: (params) => adminService.getAnswers(params),
+  // Every user's documents (the library API lists only your own).
+  documents: (params) => adminService.getDocuments(params),
   reports: (params) => adminService.getReports(params),
   audit: (params) => adminService.getAuditLogs(params),
 };
@@ -90,13 +103,19 @@ export default function Admin() {
     useState(DEFAULT_PAGE_SIZE);
   const [auditAction, setAuditAction] = useState("all");
   const [auditTarget, setAuditTarget] = useState("all");
+  // "all", "me" or a staff member's user id.
+  const [auditActor, setAuditActor] = useState("all");
+  // Administrators and moderators, for the audit actor filter (admins only).
+  const [staff, setStaff] = useState([]);
+  // Moderation status filter of the Questions and Answers tabs.
+  const [contentStatus, setContentStatus] = useState("all");
   // Only the newest user-detail request may update the screen, so a slow
   // answer for an earlier user (or page) never replaces a newer one.
   const userRequestId = useRef(0);
 
   // Loading is derived: the rows on screen belong to another view until the
   // request for this tab, page and search has answered.
-  const viewKey = `${activeTab}|${paging.page}|${paging.limit}|${search}|${reportStatus}|${reportType}|${userRole}|${userStatus}|${auditAction}|${auditTarget}`;
+  const viewKey = `${activeTab}|${paging.page}|${paging.limit}|${search}|${reportStatus}|${reportType}|${userRole}|${userStatus}|${auditAction}|${auditTarget}|${auditActor}|${contentStatus}`;
   const loading = result.key !== viewKey;
   const rows = loading ? NO_ROWS : result.rows;
   const meta = loading ? null : result.meta;
@@ -160,39 +179,37 @@ export default function Admin() {
 
     (async () => {
       try {
-        let loaded;
-        if (activeTab === "documents") {
-          const response = await ragService.getDocuments();
-          // Documents come from the RAG library API, which is not paginated.
-          loaded = {
-            data: Array.isArray(response?.data) ? response.data : [],
-            meta: null,
-          };
-        } else {
-          loaded = await PAGED_TABS[activeTab]({
-            page: paging.page,
-            limit: paging.limit,
-            ...(search ? { search } : {}),
-            ...(activeTab === "reports" && reportStatus !== "all"
-              ? { status: reportStatus }
-              : {}),
-            ...(activeTab === "reports" && reportType !== "all"
-              ? { targetType: reportType }
-              : {}),
-            ...(activeTab === "users" && userRole !== "all"
-              ? { role: userRole }
-              : {}),
-            ...(activeTab === "users" && userStatus !== "all"
-              ? { status: userStatus }
-              : {}),
-            ...(activeTab === "audit" && auditAction !== "all"
-              ? { actionType: auditAction }
-              : {}),
-            ...(activeTab === "audit" && auditTarget !== "all"
-              ? { targetType: auditTarget }
-              : {}),
-          });
-        }
+        const isContentTab =
+          activeTab === "questions" || activeTab === "answers";
+        const loaded = await PAGED_TABS[activeTab]({
+          page: paging.page,
+          limit: paging.limit,
+          ...(search ? { search } : {}),
+          ...(activeTab === "reports" && reportStatus !== "all"
+            ? { status: reportStatus }
+            : {}),
+          ...(activeTab === "reports" && reportType !== "all"
+            ? { targetType: reportType }
+            : {}),
+          ...(activeTab === "users" && userRole !== "all"
+            ? { role: userRole }
+            : {}),
+          ...(activeTab === "users" && userStatus !== "all"
+            ? { status: userStatus }
+            : {}),
+          ...(isContentTab && contentStatus !== "all"
+            ? { status: contentStatus }
+            : {}),
+          ...(activeTab === "audit" && auditAction !== "all"
+            ? { actionType: auditAction }
+            : {}),
+          ...(activeTab === "audit" && auditTarget !== "all"
+            ? { targetType: auditTarget }
+            : {}),
+          ...(activeTab === "audit" && auditActor !== "all"
+            ? { actorId: auditActor === "me" ? user?.id : auditActor }
+            : {}),
+        });
         if (!current) return;
         setResult({
           key: viewKey,
@@ -232,17 +249,65 @@ export default function Admin() {
     userStatus,
     auditAction,
     auditTarget,
+    auditActor,
+    contentStatus,
+    user?.id,
   ]);
 
-  const openTab = (tab) => {
+  // The audit actor filter lists administrators and moderators by name.
+  useEffect(() => {
+    if (!isAdmin || activeTab !== "audit" || staff.length) return undefined;
+    let current = true;
+    Promise.all([
+      adminService.getUsers({ role: "admin", limit: 50 }),
+      adminService.getUsers({ role: "moderator", limit: 50 }),
+    ])
+      .then(([admins, moderators]) => {
+        if (current) setStaff([...admins.data, ...moderators.data]);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [isAdmin, activeTab, staff.length]);
+
+  // Opens a tab; `filters` (used by the overview shortcuts) sets that tab's
+  // filters, which otherwise keep their current values.
+  const openTab = (tab, filters = {}) => {
     setError("");
     setActiveTab(tab);
     setSearchInput("");
     setSearch("");
+    if ("userRole" in filters) setUserRole(filters.userRole);
+    if ("userStatus" in filters) setUserStatus(filters.userStatus);
+    if ("reportStatus" in filters) setReportStatus(filters.reportStatus);
+    if ("reportType" in filters) setReportType(filters.reportType);
+    if ("contentStatus" in filters) setContentStatus(filters.contentStatus);
+    if ("auditAction" in filters) setAuditAction(filters.auditAction);
     setPaging((current) => ({ page: 1, limit: current.limit }));
   };
 
-  const changeRole = async (userId, role) => {
+  // Opens one report from the overview: its full row is read by id, so the
+  // dialog has everything even when the list's filters would hide it.
+  const openReportById = async (reportId) => {
+    try {
+      setError("");
+      const { data } = await adminService.getReports({ reportId });
+      openTab("reports", { reportStatus: "all", reportType: "all" });
+      if (data[0]) setSelectedReport(data[0]);
+    } catch (err) {
+      setError(err.message || "Unable to open this report.");
+    }
+  };
+
+  const changeRole = async (row, role) => {
+    const userId = row.user_id;
+    if (
+      !window.confirm(
+        `Change ${fullName(row.first_name, row.last_name) || "this user"}'s role from ${row.role} to ${role}?`,
+      )
+    )
+      return;
     try {
       setBusy(`role-${userId}`);
       setError("");
@@ -307,6 +372,13 @@ export default function Admin() {
         reason: reason?.trim() || undefined,
       });
       refresh();
+      // The profile dialog shows the new state and history entry at once.
+      if (selectedUser?.profile.user_id === row.user_id)
+        openUser(row.user_id, {
+          filter: historyFilter,
+          page: 1,
+          limit: historyLimit,
+        });
     } catch (err) {
       setError(err.message || "Unable to update account state.");
     } finally {
@@ -314,13 +386,30 @@ export default function Admin() {
     }
   };
 
+  // The moderator's own reason is what the audit log keeps.
+  const askReason = (question) => {
+    const reason = window.prompt(question);
+    if (reason === null) return null;
+    if (!reason.trim()) {
+      setError("A reason is required.");
+      return null;
+    }
+    return reason.trim();
+  };
+
+  const MODERATION_QUESTIONS = {
+    visible: "Reason for restoring this",
+    hidden: "Reason for hiding this",
+    deleted: "Reason for removing this",
+  };
+
   const moderateQuestion = async (questionId, action) => {
+    setError("");
+    const note = askReason(`${MODERATION_QUESTIONS[action]} question:`);
+    if (!note) return;
     try {
       setBusy(`question-${questionId}-${action}`);
-      await adminService.moderateQuestion(questionId, {
-        action,
-        note: `Moderated from Admin page (${action})`,
-      });
+      await adminService.moderateQuestion(questionId, { action, note });
       refresh();
     } catch (err) {
       setError(err.message || "Unable to moderate question.");
@@ -330,12 +419,12 @@ export default function Admin() {
   };
 
   const moderateAnswer = async (answerId, action) => {
+    setError("");
+    const note = askReason(`${MODERATION_QUESTIONS[action]} answer:`);
+    if (!note) return;
     try {
       setBusy(`answer-${answerId}-${action}`);
-      await adminService.moderateAnswer(answerId, {
-        action,
-        note: `Moderated from Admin page (${action})`,
-      });
+      await adminService.moderateAnswer(answerId, { action, note });
       refresh();
     } catch (err) {
       setError(err.message || "Unable to moderate answer.");
@@ -344,25 +433,59 @@ export default function Admin() {
     }
   };
 
-  // Who may do what with a report, mirroring the server's rules: anyone may
-  // start reviewing a pending report; the reviewer decides or releases their
-  // own claim; an active administrator may override someone else's claim.
-  const reportAccess = (report) => {
-    const claimedByMe =
-      report.status === "under_review" &&
-      Number(report.under_review_by) === Number(user?.id);
-    const claimedByOther = report.status === "under_review" && !claimedByMe;
-    return {
-      claimedByMe,
-      claimedByOther,
-      canClaim: report.status === "pending",
-      canDecide:
-        report.status === "pending" ||
-        claimedByMe ||
-        (claimedByOther && isAdmin),
-      canRelease: claimedByMe || (claimedByOther && isAdmin),
-    };
-  };
+  // A row's main area opens its page only when that page will show it;
+  // hidden or removed content would open a "not found" page.
+  const renderRecordMain = (path, children, hint = "Not publicly viewable") =>
+    path ? (
+      <div
+        className={styles.recordMain}
+        role="button"
+        tabIndex={0}
+        onClick={() => navigate(path)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            navigate(path);
+          }
+        }}
+      >
+        {children}
+      </div>
+    ) : (
+      <div className={styles.recordMain}>
+        {children}
+        <small className={styles.notPublic}>{hint}</small>
+      </div>
+    );
+
+  // Visible / Hide / Remove, with the button for the current state disabled.
+  const renderModerationButtons = (status, busyPrefix, onAction) =>
+    [
+      ["visible", "Visible", styles.smallButton],
+      ["hidden", "Hide", styles.smallButton],
+      ["deleted", "Remove", `${styles.smallButton} ${styles.danger}`],
+    ].map(([action, label, className]) => (
+      <button
+        key={action}
+        type="button"
+        className={className}
+        disabled={status === action || busy === `${busyPrefix}-${action}`}
+        title={status === action ? `Already ${contentStatusLabel(action).toLowerCase()}` : undefined}
+        onClick={() => onAction(action)}
+      >
+        {label}
+      </button>
+    ));
+
+  // Who may do what with a report (same rules as the server; see adminHelpers).
+  const reportAccess = (report) =>
+    reportAccessFor(report, { userId: user?.id, isAdmin });
+
+  // An administrator reviewing a report they filed confirms it first (the
+  // server records it); moderators cannot.
+  const confirmOwnReport = (report) =>
+    !reportAccess(report).ownReport ||
+    window.confirm("You filed this report. Review it yourself anyway?");
 
   const reviewerName = (report) =>
     Number(report.under_review_by) === Number(user?.id)
@@ -386,16 +509,17 @@ export default function Admin() {
   };
 
   const claimReport = async (report) => {
+    if (!confirmOwnReport(report)) return;
     try {
       setBusy(`report-${report.report_id}-claim`);
       setError("");
       const data = await adminService.reviewReport(report.report_id, {
         status: "under_review",
         action: "none",
-        note: "Review started from Admin page",
       });
       patchReport(report.report_id, {
         status: "under_review",
+        under_review_at: new Date().toISOString(),
         under_review_by: data?.underReviewBy ?? user?.id,
         under_reviewer_first_name: data?.underReviewerFirstName ?? null,
         under_reviewer_last_name: data?.underReviewerLastName ?? null,
@@ -411,24 +535,27 @@ export default function Admin() {
 
   const releaseReport = async (report) => {
     const { claimedByMe } = reportAccess(report);
-    if (
-      !claimedByMe &&
-      !window.confirm(
-        `This report is being reviewed by ${reviewerName(report)}. Release their claim?`,
+    let note;
+    if (!claimedByMe) {
+      // Releasing someone else's claim is an override: say why.
+      if (
+        !window.confirm(
+          `This report is being reviewed by ${reviewerName(report)}. Release their claim?`,
+        )
       )
-    )
-      return;
+        return;
+      setError("");
+      note = askReason("Reason for releasing their claim:");
+      if (!note) return;
+    }
     try {
       setBusy(`report-${report.report_id}-release`);
       setError("");
-      await adminService.releaseReport(report.report_id, {
-        note: claimedByMe
-          ? "Review released from Admin page"
-          : "Claim released by administrator override",
-      });
+      await adminService.releaseReport(report.report_id, note ? { note } : {});
       patchReport(report.report_id, {
         status: "pending",
         under_review_by: null,
+        under_review_at: null,
         under_reviewer_first_name: null,
         under_reviewer_last_name: null,
       });
@@ -442,13 +569,17 @@ export default function Admin() {
   };
 
   const reviewReport = async (report, status, action = "none") => {
+    const access = reportAccess(report);
     if (
-      reportAccess(report).claimedByOther &&
+      access.claimedByOther &&
       !window.confirm(
         `This report is being reviewed by ${reviewerName(report)}. Override their claim and decide it now?`,
       )
     )
       return false;
+    // Already confirmed when the administrator started the review.
+    if (!access.claimedByMe && !confirmOwnReport(report)) return false;
+    setError("");
     let suspensionDays;
     let note;
     if (action === "suspend") {
@@ -472,7 +603,16 @@ export default function Admin() {
         return false;
       }
     } else {
-      note = `Reviewed from Admin page (${action})`;
+      // The reviewer's own reason; for a ban it is also the stored ban reason.
+      note = askReason(
+        {
+          none: "Why is this report being dismissed?",
+          hide: "Reason for hiding this content:",
+          delete: "Reason for removing this content:",
+          ban: "Ban reason:",
+        }[action],
+      );
+      if (!note) return false;
     }
     try {
       setBusy(`report-${report.report_id}-${status}-${action}`);
@@ -595,18 +735,6 @@ export default function Admin() {
     }
   };
 
-  // The server already searched every list except documents.
-  const filteredDocuments = useMemo(() => {
-    const term = search.toLowerCase();
-    return activeTab === "documents"
-      ? rows.filter((row) =>
-          `${row.title || ""} ${row.original_name || ""} ${row.status || ""}`
-            .toLowerCase()
-            .includes(term),
-        )
-      : [];
-  }, [activeTab, rows, search]);
-
   const counts = overview?.counts || {};
 
   // The buttons for one report, shared by the list and the report dialog so
@@ -622,8 +750,10 @@ export default function Admin() {
         setSelectedReport(null);
     };
     const contentReport = report.target_type !== "user";
+    // Moderators may suspend or ban regular users only (as on the server).
     const accountActions =
-      report.target_type === "user" && report.target_role !== "admin";
+      report.target_type === "user" &&
+      canActOnAccount(report.target_role, { isAdmin });
     return (
       <div className={inDialog ? styles.modalActions : styles.actions}>
         {access.canClaim && (
@@ -726,7 +856,9 @@ export default function Admin() {
               <button
                 type="button"
                 className={styles.metric}
-                onClick={() => openTab("users")}
+                onClick={() =>
+                  openTab("users", { userRole: "all", userStatus: "all" })
+                }
               >
                 <Users size={20} />
                 <span>Users</span>
@@ -735,7 +867,9 @@ export default function Admin() {
               <button
                 type="button"
                 className={styles.metric}
-                onClick={() => openTab("users")}
+                onClick={() =>
+                  openTab("users", { userRole: "all", userStatus: "active" })
+                }
               >
                 <Activity size={20} />
                 <span>Active users</span>
@@ -746,7 +880,9 @@ export default function Admin() {
               <button
                 type="button"
                 className={styles.metric}
-                onClick={() => openTab("users")}
+                onClick={() =>
+                  openTab("users", { userRole: "all", userStatus: "suspended" })
+                }
               >
                 <Activity size={20} />
                 <span>Suspended</span>
@@ -757,7 +893,9 @@ export default function Admin() {
               <button
                 type="button"
                 className={styles.metric}
-                onClick={() => openTab("users")}
+                onClick={() =>
+                  openTab("users", { userRole: "all", userStatus: "banned" })
+                }
               >
                 <Activity size={20} />
                 <span>Banned</span>
@@ -768,7 +906,9 @@ export default function Admin() {
               <button
                 type="button"
                 className={styles.metric}
-                onClick={() => openTab("users")}
+                onClick={() =>
+                  openTab("users", { userRole: "moderator", userStatus: "all" })
+                }
               >
                 <ShieldCheck size={20} />
                 <span>Moderators</span>
@@ -788,7 +928,7 @@ export default function Admin() {
           <button
             type="button"
             className={styles.metric}
-            onClick={() => openTab("questions")}
+            onClick={() => openTab("questions", { contentStatus: "all" })}
           >
             <MessageSquare size={20} />
             <span>Questions</span>
@@ -797,7 +937,7 @@ export default function Admin() {
           <button
             type="button"
             className={styles.metric}
-            onClick={() => openTab("answers")}
+            onClick={() => openTab("answers", { contentStatus: "all" })}
           >
             <MessageSquare size={20} />
             <span>Answers</span>
@@ -806,7 +946,9 @@ export default function Admin() {
           <button
             type="button"
             className={styles.metric}
-            onClick={() => openTab("reports")}
+            onClick={() =>
+              openTab("reports", { reportStatus: "open", reportType: "all" })
+            }
           >
             <AlertTriangle size={20} />
             <span>Open reports</span>
@@ -825,7 +967,9 @@ export default function Admin() {
           <button
             type="button"
             className={styles.metric}
-            onClick={() => openTab("reports")}
+            onClick={() =>
+              openTab("reports", { reportStatus: "resolved", reportType: "all" })
+            }
           >
             <AlertTriangle size={20} />
             <span>Resolved reports</span>
@@ -848,7 +992,7 @@ export default function Admin() {
                 <button
                   type="button"
                   key={item.report_id}
-                  onClick={() => openTab("reports")}
+                  onClick={() => openReportById(item.report_id)}
                 >
                   #{item.report_id} · {item.target_type} · {item.status}
                   <small>
@@ -867,7 +1011,14 @@ export default function Admin() {
                 <button
                   type="button"
                   key={item.question_id}
-                  onClick={() => openTab("reports")}
+                  onClick={() => {
+                    // The open reports about this question.
+                    openTab("reports", {
+                      reportStatus: "open",
+                      reportType: "question",
+                    });
+                    setSearchInput(item.title || "");
+                  }}
                 >
                   {item.title}
                   <small>{item.report_count} open reports</small>
@@ -884,9 +1035,11 @@ export default function Admin() {
                 <button
                   type="button"
                   key={item.log_id}
-                  onClick={() => openTab("audit")}
+                  onClick={() =>
+                    openTab("audit", { auditAction: item.action_type })
+                  }
                 >
-                  {item.action_type}
+                  {actionLabel(item.action_type)}
                   <small>
                     {item.first_name} {item.last_name} ·{" "}
                     {new Date(item.created_at).toLocaleString()}
@@ -906,7 +1059,9 @@ export default function Admin() {
                     <button
                       type="button"
                       key={item.user_id}
-                      onClick={() => openTab("users")}
+                      onClick={() =>
+                        openUser(item.user_id, USER_DETAIL_DEFAULTS)
+                      }
                     >
                       {item.first_name} {item.last_name}
                       <small>
@@ -925,7 +1080,9 @@ export default function Admin() {
                     <button
                       type="button"
                       key={item.user_id}
-                      onClick={() => openTab("users")}
+                      onClick={() =>
+                        openUser(item.user_id, USER_DETAIL_DEFAULTS)
+                      }
                     >
                       {item.first_name} {item.last_name}
                       <small>
@@ -1073,26 +1230,14 @@ export default function Admin() {
                     }}
                   >
                     <option value="all">All actions</option>
-                    <option value="account_suspended">Suspensions</option>
-                    <option value="account_banned">Bans</option>
-                    <option value="account_active">Restorations</option>
-                    <option value="role_changed">Role changes</option>
-                    <option value="question_hidden">Question hidden</option>
-                    <option value="question_deleted">Question removed</option>
-                    <option value="question_visible">Question restored</option>
-                    <option value="answer_hidden">Answer hidden</option>
-                    <option value="answer_deleted">Answer removed</option>
-                    <option value="answer_visible">Answer restored</option>
-                    <option value="report_claimed">Report reviews started</option>
-                    <option value="report_released">Report claims released</option>
-                    <option value="report_resolved">Reports resolved</option>
-                    <option value="report_dismissed">Reports dismissed</option>
-                    <option value="question_permanently_deleted">
-                      Permanent question deletion
-                    </option>
-                    <option value="answer_permanently_deleted">
-                      Permanent answer deletion
-                    </option>
+                    {/* Account administration is for administrators only. */}
+                    {ACTION_OPTIONS.filter(
+                      ([value]) => isAdmin || !isAccountAdministration(value),
+                    ).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label>
@@ -1108,21 +1253,62 @@ export default function Admin() {
                     <option value="user">Users</option>
                     <option value="question">Questions</option>
                     <option value="answer">Answers</option>
-                    <option value="role">Roles</option>
+                    {isAdmin && <option value="role">Roles</option>}
+                  </select>
+                </label>
+                <label>
+                  <span className={styles.srOnly}>Actor</span>
+                  <select
+                    value={auditActor}
+                    onChange={(event) => {
+                      setAuditActor(event.target.value);
+                      setPaging((current) => ({ ...current, page: 1 }));
+                    }}
+                  >
+                    <option value="all">All actors</option>
+                    <option value="me">My actions</option>
+                    {staff
+                      .filter((member) => member.user_id !== user?.id)
+                      .map((member) => (
+                        <option key={member.user_id} value={member.user_id}>
+                          {fullName(member.first_name, member.last_name)} ({member.role})
+                        </option>
+                      ))}
                   </select>
                 </label>
               </div>
             </div>
           ) : (
-            <label className={styles.search}>
-              <Search size={17} />
-              <span className={styles.srOnly}>Search</span>
-              <input
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="Search records"
-              />
-            </label>
+            <div className={styles.reportControls}>
+              <label className={styles.search}>
+                <Search size={17} />
+                <span className={styles.srOnly}>Search</span>
+                <input
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  placeholder="Search records"
+                />
+              </label>
+              {(activeTab === "questions" || activeTab === "answers") && (
+                <div className={styles.reportFilters}>
+                  <label>
+                    <span className={styles.srOnly}>Moderation status</span>
+                    <select
+                      value={contentStatus}
+                      onChange={(event) => {
+                        setContentStatus(event.target.value);
+                        setPaging((current) => ({ ...current, page: 1 }));
+                      }}
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="visible">Visible</option>
+                      <option value="hidden">Hidden</option>
+                      <option value="deleted">Removed</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+            </div>
           )}
         </div>
 
@@ -1170,7 +1356,7 @@ export default function Admin() {
                             busy === `role-${row.user_id}`
                           }
                           onChange={(event) =>
-                            changeRole(row.user_id, event.target.value)
+                            changeRole(row, event.target.value)
                           }
                         >
                           <option value="user">User</option>
@@ -1183,7 +1369,7 @@ export default function Admin() {
                           <span
                             className={`${styles.status} ${styles[row.account_status || "active"]}`}
                           >
-                            {row.account_status || "active"}
+                            {accountStatusLabel(row)}
                           </span>
                           <button
                             type="button"
@@ -1201,6 +1387,7 @@ export default function Admin() {
                             className={styles.smallButton}
                             disabled={
                               row.user_id === user.id ||
+                              row.account_status === "banned" ||
                               busy === `account-${row.user_id}-banned`
                             }
                             onClick={() => changeAccountState(row, "banned")}
@@ -1212,6 +1399,7 @@ export default function Admin() {
                             className={styles.smallButton}
                             disabled={
                               row.user_id === user.id ||
+                              row.account_status === "active" ||
                               busy === `account-${row.user_id}-active`
                             }
                             onClick={() => changeAccountState(row, "active")}
@@ -1236,78 +1424,47 @@ export default function Admin() {
         ) : activeTab === "questions" ? (
           <div className={styles.recordList}>
             {rows.length ? (
-              rows.map((row) => (
-                <article className={styles.record} key={row.question_id}>
-                  <div
-                    className={styles.recordMain}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      navigate(
-                        `/question/${encodeURIComponent(row.question_hash)}`,
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        navigate(
-                          `/question/${encodeURIComponent(row.question_hash)}`,
-                        );
-                      }
-                    }}
-                  >
-                    <strong>{row.title}</strong>
-                    <p>{row.content}</p>
-                    <small>
-                      {row.first_name} {row.last_name} · {row.answer_count}{" "}
-                      answers · {row.moderation_status || "visible"}
-                    </small>
-                  </div>
-                  <div className={styles.actions}>
-                    <button
-                      type="button"
-                      className={styles.smallButton}
-                      disabled={busy === `question-${row.question_id}-visible`}
-                      onClick={() =>
-                        moderateQuestion(row.question_id, "visible")
-                      }
-                    >
-                      Visible
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.smallButton}
-                      disabled={busy === `question-${row.question_id}-hidden`}
-                      onClick={() =>
-                        moderateQuestion(row.question_id, "hidden")
-                      }
-                    >
-                      Hide
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.smallButton} ${styles.danger}`}
-                      disabled={busy === `question-${row.question_id}-deleted`}
-                      onClick={() =>
-                        moderateQuestion(row.question_id, "deleted")
-                      }
-                    >
-                      Remove
-                    </button>
-                    {/* Permanent deletion is administrator-only on the server. */}
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        className={`${styles.smallButton} ${styles.danger}`}
-                        disabled={busy === `question-delete-${row.question_id}`}
-                        onClick={() => deleteQuestion(row.question_id)}
-                      >
-                        Permanent delete
-                      </button>
+              rows.map((row) => {
+                const status = row.moderation_status || "visible";
+                return (
+                  <article className={styles.record} key={row.question_id}>
+                    {renderRecordMain(
+                      isPublicContent(row)
+                        ? `/question/${encodeURIComponent(row.question_hash)}`
+                        : null,
+                      <>
+                        <strong>{row.title}</strong>
+                        <p>{row.content}</p>
+                        <small>
+                          {row.first_name} {row.last_name} · {row.answer_count}{" "}
+                          answers ·{" "}
+                          <span className={styles.contentStatus}>
+                            {contentStatusLabel(status)}
+                          </span>
+                        </small>
+                      </>,
                     )}
-                  </div>
-                </article>
-              ))
+                    <div className={styles.actions}>
+                      {renderModerationButtons(
+                        status,
+                        `question-${row.question_id}`,
+                        (action) => moderateQuestion(row.question_id, action),
+                      )}
+                      {/* Permanent deletion is administrator-only on the server. */}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className={`${styles.smallButton} ${styles.danger}`}
+                          disabled={busy === `question-delete-${row.question_id}`}
+                          onClick={() => deleteQuestion(row.question_id)}
+                        >
+                          Permanent delete
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
             ) : (
               <p className={styles.state}>No questions match this search.</p>
             )}
@@ -1315,111 +1472,81 @@ export default function Admin() {
         ) : activeTab === "answers" ? (
           <div className={styles.recordList}>
             {rows.length ? (
-              rows.map((row) => (
-                <article className={styles.record} key={row.answer_id}>
-                  <div
-                    className={styles.recordMain}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      navigate(
-                        `/question/${encodeURIComponent(row.question_hash)}`,
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        navigate(
-                          `/question/${encodeURIComponent(row.question_hash)}`,
-                        );
-                      }
-                    }}
-                  >
-                    <small>Answer to: {row.question_title}</small>
-                    <p>{row.content}</p>
-                    <small>
-                      {row.first_name} {row.last_name} ·{" "}
-                      {row.moderation_status || "visible"}
-                    </small>
-                  </div>
-                  <div className={styles.actions}>
-                    <button
-                      type="button"
-                      className={styles.smallButton}
-                      disabled={busy === `answer-${row.answer_id}-visible`}
-                      onClick={() => moderateAnswer(row.answer_id, "visible")}
-                    >
-                      Visible
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.smallButton}
-                      disabled={busy === `answer-${row.answer_id}-hidden`}
-                      onClick={() => moderateAnswer(row.answer_id, "hidden")}
-                    >
-                      Hide
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.smallButton} ${styles.danger}`}
-                      disabled={busy === `answer-${row.answer_id}-deleted`}
-                      onClick={() => moderateAnswer(row.answer_id, "deleted")}
-                    >
-                      Remove
-                    </button>
-                    {/* Permanent deletion is administrator-only on the server. */}
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        className={`${styles.smallButton} ${styles.danger}`}
-                        disabled={busy === `answer-delete-${row.answer_id}`}
-                        onClick={() => deleteAnswer(row.answer_id)}
-                      >
-                        Permanent delete
-                      </button>
+              rows.map((row) => {
+                const status = row.moderation_status || "visible";
+                return (
+                  <article className={styles.record} key={row.answer_id}>
+                    {renderRecordMain(
+                      isPublicContent(row)
+                        ? `/question/${encodeURIComponent(row.question_hash)}`
+                        : null,
+                      <>
+                        <small>Answer to: {row.question_title}</small>
+                        <p>{row.content}</p>
+                        <small>
+                          {row.first_name} {row.last_name} ·{" "}
+                          <span className={styles.contentStatus}>
+                            {contentStatusLabel(status)}
+                          </span>
+                          {(row.question_moderation_status ?? "visible") !==
+                            "visible" &&
+                            ` · question ${contentStatusLabel(row.question_moderation_status).toLowerCase()}`}
+                        </small>
+                      </>,
                     )}
-                  </div>
-                </article>
-              ))
+                    <div className={styles.actions}>
+                      {renderModerationButtons(
+                        status,
+                        `answer-${row.answer_id}`,
+                        (action) => moderateAnswer(row.answer_id, action),
+                      )}
+                      {/* Permanent deletion is administrator-only on the server. */}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className={`${styles.smallButton} ${styles.danger}`}
+                          disabled={busy === `answer-delete-${row.answer_id}`}
+                          onClick={() => deleteAnswer(row.answer_id)}
+                        >
+                          Permanent delete
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
             ) : (
               <p className={styles.state}>No answers match this search.</p>
             )}
           </div>
         ) : activeTab === "documents" ? (
           <div className={styles.recordList}>
-            {filteredDocuments.length ? (
-              filteredDocuments.map((row) => (
+            {rows.length ? (
+              rows.map((row) => (
                 <article className={styles.record} key={row.document_id}>
-                  <div
-                    className={styles.recordMain}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      navigate(
-                        `/rag-documents?document=${encodeURIComponent(row.document_id)}`,
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        navigate(
-                          `/rag-documents?document=${encodeURIComponent(row.document_id)}`,
-                        );
-                      }
-                    }}
-                  >
-                    <strong>
-                      {row.title || row.original_name || "Untitled document"}
-                    </strong>
-                    <p>{row.original_name || "Document"}</p>
-                    <small>
-                      {row.status || "unknown status"} ·{" "}
-                      {row.page_count ? `${row.page_count} pages · ` : ""}
-                      {row.created_at
-                        ? new Date(row.created_at).toLocaleString()
-                        : ""}
-                    </small>
-                  </div>
+                  {/* The library opens only your own documents. */}
+                  {renderRecordMain(
+                    row.user_id === user?.id
+                      ? `/rag-documents?document=${encodeURIComponent(row.document_id)}`
+                      : null,
+                    <>
+                      <strong>{row.title || "Untitled document"}</strong>
+                      <p>
+                        Uploaded by{" "}
+                        {row.user_id === user?.id
+                          ? "you"
+                          : fullName(row.first_name, row.last_name) ||
+                            "another user"}
+                      </p>
+                      <small>
+                        {row.status || "unknown status"} ·{" "}
+                        {row.created_at
+                          ? new Date(row.created_at).toLocaleString()
+                          : ""}
+                      </small>
+                    </>,
+                    "Only the owner can open this document",
+                  )}
                 </article>
               ))
             ) : (
@@ -1462,7 +1589,14 @@ export default function Admin() {
                           : ""}
                       </small>
                       {row.status === "under_review" && (
-                        <small>Under review by {reviewerName(row)}</small>
+                        <small>
+                          Under review by {reviewerName(row)}
+                          {row.under_review_at &&
+                            ` · since ${new Date(row.under_review_at).toLocaleString()}`}
+                          {isStaleClaim(row) && (
+                            <span className={styles.staleClaim}> (stale)</span>
+                          )}
+                        </small>
                       )}
                     </button>
                     {renderReportActions(row)}
@@ -1478,7 +1612,7 @@ export default function Admin() {
             {rows.length ? (
               rows.map((log) => (
                 <article className={styles.auditItem} key={log.log_id}>
-                  <strong>{log.action_type}</strong>
+                  <strong>{actionLabel(log.action_type)}</strong>
                   <p>{log.note || `${log.target_type} #${log.target_id}`}</p>
                   <small>
                     Actor: {log.metadata?.actorRole || "unknown"} ·{" "}
@@ -1486,11 +1620,12 @@ export default function Admin() {
                     {log.target_id} ·{" "}
                     {new Date(log.created_at).toLocaleString()}
                   </small>
-                  {log.metadata?.previousValue !== undefined && (
-                    <small>
-                      {String(log.metadata.previousValue)} →{" "}
-                      {String(log.metadata.newValue)}
-                    </small>
+                  {formatMetadata(log.metadata).length > 0 && (
+                    <ul className={styles.metadataList}>
+                      {formatMetadata(log.metadata).map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
                   )}
                 </article>
               ))
@@ -1500,7 +1635,7 @@ export default function Admin() {
           </div>
         )}
 
-        {activeTab !== "documents" && meta && (
+        {meta && (
           <Pagination
             currentPage={meta.currentPage}
             totalPages={meta.totalPages}
@@ -1591,6 +1726,23 @@ export default function Admin() {
                         : "—"}
                   </dd>
                 </div>
+                {currentReport.resolution_action && (
+                  <div>
+                    <dt>Decision</dt>
+                    <dd>
+                      {currentReport.resolution_action}
+                      {currentReport.resolved_at
+                        ? ` · ${new Date(currentReport.resolved_at).toLocaleString()}`
+                        : ""}
+                    </dd>
+                  </div>
+                )}
+                {currentReport.resolution_note && (
+                  <div>
+                    <dt>Decision note</dt>
+                    <dd>{currentReport.resolution_note}</dd>
+                  </div>
+                )}
               </dl>
               <div className={styles.reportDescription}>
                 <strong>Description</strong>
@@ -1679,7 +1831,7 @@ export default function Admin() {
                 </div>
                 <div>
                   <dt>Status</dt>
-                  <dd>{selectedUser.profile.account_status}</dd>
+                  <dd>{accountStatusLabel(selectedUser.profile)}</dd>
                 </div>
                 <div>
                   <dt>Joined</dt>
@@ -1698,6 +1850,30 @@ export default function Admin() {
                   </dd>
                 </div>
               </dl>
+              {/* The same account actions as the users table, so a decision
+                  can be made while reading the profile. */}
+              <div className={styles.modalActions}>
+                {[
+                  ["suspended", "Suspend"],
+                  ["banned", "Ban"],
+                  ["active", "Activate"],
+                ].map(([state, label]) => (
+                  <button
+                    key={state}
+                    type="button"
+                    className={`${styles.smallButton} ${state === "banned" ? styles.danger : ""}`}
+                    disabled={
+                      selectedUser.profile.user_id === user.id ||
+                      (state !== "suspended" &&
+                        selectedUser.profile.account_status === state) ||
+                      busy === `account-${selectedUser.profile.user_id}-${state}`
+                    }
+                    onClick={() => changeAccountState(selectedUser.profile, state)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
               <h3>
                 Questions (
                 {selectedUser.questionTotal ?? selectedUser.questions.length})
@@ -1711,7 +1887,10 @@ export default function Admin() {
               )}
               {selectedUser.questions.map((item) => (
                 <p key={item.question_id}>
-                  <strong>{item.title}</strong>
+                  <strong>{item.title}</strong>{" "}
+                  <span className={styles.contentStatus}>
+                    {contentStatusLabel(item.moderation_status || "visible")}
+                  </span>
                   <br />
                   {item.content}
                 </p>
@@ -1729,7 +1908,10 @@ export default function Admin() {
               )}
               {selectedUser.answers.map((item) => (
                 <p key={item.answer_id}>
-                  <strong>{item.question_title}</strong>
+                  <strong>{item.question_title}</strong>{" "}
+                  <span className={styles.contentStatus}>
+                    {contentStatusLabel(item.moderation_status || "visible")}
+                  </span>
                   <br />
                   {item.content}
                 </p>
@@ -1764,7 +1946,7 @@ export default function Admin() {
                     <div key={item.log_id} className={styles.moderationItem}>
                       <div className={styles.moderationMeta}>
                         <span className={styles.moderationAction}>
-                          {item.action_type}
+                          {actionLabel(item.action_type)}
                         </span>
                         <span className={styles.moderationDate}>
                           {new Date(item.created_at).toLocaleString()}
@@ -1772,8 +1954,12 @@ export default function Admin() {
                       </div>
                       <div className={styles.moderationDetails}>
                         {item.note && <p>Note: {item.note}</p>}
-                        {item.metadata && (
-                          <pre>{JSON.stringify(item.metadata, null, 2)}</pre>
+                        {formatMetadata(item.metadata).length > 0 && (
+                          <ul className={styles.metadataList}>
+                            {formatMetadata(item.metadata).map((line) => (
+                              <li key={line}>{line}</li>
+                            ))}
+                          </ul>
                         )}
                       </div>
                     </div>

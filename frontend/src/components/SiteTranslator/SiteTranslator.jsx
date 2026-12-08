@@ -93,14 +93,14 @@ export default function SiteTranslator() {
   const records = useRef([]);
   const generation = useRef(0);
   const dragStart = useRef(null);
-  const positionRef = useRef(readPosition());
   const [language, setLanguage] = useState(readLanguage);
   const [selectedLanguage, setSelectedLanguage] = useState(() => readLanguage() || 'am');
   const [collapsed, setCollapsed] = useState(Boolean(readLanguage()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [retryCount, setRetryCount] = useState(0);
-  const [position, setPosition] = useState(positionRef.current);
+  const [position, setPosition] = useState(readPosition);
+  const positionRef = useRef(position);
 
   function restoreCurrentPage() {
     records.current.forEach(({ node, original, write }) => {
