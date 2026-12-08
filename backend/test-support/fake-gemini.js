@@ -13,6 +13,8 @@ export const startFakeGemini = async () => {
   let mode = "ok";
   let replyText = "Here is a helpful answer.";
   let delayMs = 0;
+  // Answer this many upcoming calls with 503 UNAVAILABLE, then behave as `mode`.
+  let unavailableCalls = 0;
   const sockets = new Set();
 
   const server = http.createServer((req, res) => {
@@ -32,6 +34,12 @@ export const startFakeGemini = async () => {
         res.end(JSON.stringify(payload));
       };
 
+      if (unavailableCalls > 0) {
+        unavailableCalls -= 1;
+        return json(503, {
+          error: { code: 503, status: "UNAVAILABLE", message: "The model is overloaded." },
+        });
+      }
       if (mode === "hang") return; // never answers
       if (mode === "429") {
         return json(429, {
@@ -66,6 +74,10 @@ export const startFakeGemini = async () => {
     },
     setReply: (text) => {
       replyText = text;
+    },
+    /** Answer the next `count` calls with 503 UNAVAILABLE (a temporary outage). */
+    setUnavailableFor: (count) => {
+      unavailableCalls = count;
     },
     /** Wait this long before a normal answer (a slow reply). */
     setDelay: (ms) => {

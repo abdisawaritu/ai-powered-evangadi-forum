@@ -8,6 +8,7 @@ import adminRoutes from "./admin/routes/admin.routes.js";
 import reportRoutes from "./report/report.routes.js";
 import chatRoutes from "./chat/chat.routes.js";
 import profileRoutes from "./profile/routes/profile.routes.js";
+import { NotFoundError } from "../utils/errors/index.js";
 
 export const mainRouter = express.Router();
 
@@ -36,3 +37,9 @@ mainRouter.use("/chat", chatRoutes);
 
 // Profile routes
 mainRouter.use("/profile", profileRoutes);
+
+// Any other /api path: answer in JSON like every other API error, instead of
+// Express's default HTML "Cannot GET" page.
+mainRouter.use((req, res, next) => {
+  next(new NotFoundError(`API route not found: ${req.method} ${req.baseUrl}${req.path}`));
+});

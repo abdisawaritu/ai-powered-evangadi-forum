@@ -155,3 +155,16 @@
     bottom: 0.5rem;
   }
 }
+
+/* On pages with the AI Assistant launcher, sit just above it instead of on
+   top of it. Launcher sizes and offsets come from Chat.module.css. A position
+   the person dragged the panel to still wins (it is set inline). */
+:global(body:has([data-chat-widget])) .translator {
+  bottom: calc(1.25rem + 3.25rem + 0.75rem);
+}
+
+@media (max-width: 767px) {
+  :global(body:has([data-chat-widget])) .translator {
+    bottom: calc(0.75rem + 3.5rem + 0.5rem + env(safe-area-inset-bottom));
+  }
+}

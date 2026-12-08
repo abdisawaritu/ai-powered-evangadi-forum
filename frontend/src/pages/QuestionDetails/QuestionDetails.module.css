@@ -516,6 +516,12 @@
   font-size: var(--text-xs);
 }
 
+/* Edit/delete/report notes under the question actions or the answers title. */
+.questionDetails__actionStatus {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .questionDetails__state {
   display: flex;
   flex-direction: column;

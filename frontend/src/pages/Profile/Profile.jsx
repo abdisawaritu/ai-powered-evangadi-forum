@@ -14,6 +14,8 @@ import { profileService } from "../../services/profile/profile.service.js";
 import { timeAgo } from "../../lib/utils";
 import { avatarSource } from "../../lib/userDisplay.js";
 import {
+  externalAvatarUrl,
+  hasUploadedAvatar,
   profileUpdatePayload,
   validateProfileForm,
 } from "../../lib/profileForm.js";
@@ -54,7 +56,7 @@ export default function Profile() {
         setForm({
           firstName: result.profile.firstName || "",
           lastName: result.profile.lastName || "",
-          avatarUrl: result.profile.avatarUrl || "",
+          avatarUrl: externalAvatarUrl(result.profile.avatarUrl),
           bio: result.profile.bio || "",
         });
       })
@@ -156,7 +158,7 @@ export default function Profile() {
       });
       setForm((current) => ({
         ...current,
-        avatarUrl: profile.avatarUrl || "",
+        avatarUrl: externalAvatarUrl(profile.avatarUrl),
       }));
       setSuccess("Profile picture updated.");
     } catch (uploadError) {
@@ -192,7 +194,7 @@ export default function Profile() {
       });
       setForm((current) => ({
         ...current,
-        avatarUrl: profile.avatarUrl || "",
+        avatarUrl: externalAvatarUrl(profile.avatarUrl),
       }));
       setSuccess("Profile picture updated.");
       setSelectedAvatar(null);
@@ -359,19 +361,30 @@ export default function Profile() {
           </div>
           <label>
             Avatar URL
-            {/* Text, not type="url": an uploaded picture is a server path
-                ("/uploads/avatars/…"), which the browser would refuse and so
-                block every save. validateProfileForm checks real changes. */}
+            {/* For a picture on the web only. An uploaded picture's server
+                path is never shown here (see profileForm.js); leaving the
+                field empty keeps it. validateProfileForm checks real changes. */}
             <input
               type="text"
               inputMode="url"
               value={form.avatarUrl}
               maxLength={2048}
               placeholder="https://example.com/avatar.jpg"
+              aria-describedby={
+                hasUploadedAvatar(data?.profile.avatarUrl)
+                  ? "profile-avatar-url-hint"
+                  : undefined
+              }
               onChange={(event) =>
                 setForm({ ...form, avatarUrl: event.target.value })
               }
             />
+            {hasUploadedAvatar(data?.profile.avatarUrl) && (
+              <small id="profile-avatar-url-hint">
+                You are using an uploaded picture. Leave this empty to keep
+                it, or enter an image link to use that instead.
+              </small>
+            )}
           </label>
           {avatarPreview && (
             <div className={styles.profile__avatarPreview}>

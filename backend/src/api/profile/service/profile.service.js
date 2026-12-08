@@ -7,6 +7,20 @@ import {
   removeAvatarFile,
 } from "../avatar.upload.config.js";
 
+// Deletes an uploaded avatar file once no account uses it any more. Called
+// after the account's avatar_url has been changed, so the count leaves that
+// account out. External URLs and anything outside the avatar folder are never
+// touched (removeAvatarFile checks the folder).
+const removeAvatarFileIfUnused = async (avatarUrl) => {
+  if (!avatarUrl?.startsWith(`${AVATAR_PUBLIC_PATH}/`)) return;
+  const [usage] = await safeExecute(
+    "SELECT COUNT(*) AS total FROM users WHERE avatar_url = ?",
+    [avatarUrl],
+  );
+  if (Number(usage?.total || 0) > 0) return;
+  await removeAvatarFile(avatarUrl);
+};
+
 export const getProfileService = async (userId) => {
   const users = await safeExecute(
     `SELECT user_id, first_name, last_name, role, account_status,
@@ -114,6 +128,16 @@ export const updateProfileService = async (userId, payload) => {
     throw new BadRequestError("Provide at least one profile field to update");
   }
 
+  // When the picture changes, an uploaded file it replaces is cleaned up below.
+  let previousAvatarUrl = null;
+  if (Object.prototype.hasOwnProperty.call(allowed, "avatar_url")) {
+    const users = await safeExecute(
+      "SELECT avatar_url FROM users WHERE user_id = ? LIMIT 1",
+      [userId],
+    );
+    previousAvatarUrl = users[0]?.avatar_url || null;
+  }
+
   const assignments = Object.keys(allowed)
     .map((column) => `${column} = ?`)
     .join(", ");
@@ -121,6 +145,9 @@ export const updateProfileService = async (userId, payload) => {
     ...Object.values(allowed),
     userId,
   ]);
+  if (previousAvatarUrl && previousAvatarUrl !== allowed.avatar_url) {
+    await removeAvatarFileIfUnused(previousAvatarUrl);
+  }
   return getProfileService(userId);
 };
 
@@ -153,7 +180,7 @@ export const uploadAvatarService = async (userId, file) => {
     userId,
   ]);
 
-  await removeAvatarFile(users[0].avatar_url);
+  await removeAvatarFileIfUnused(users[0].avatar_url);
   return getProfileService(userId);
 };
 
@@ -167,6 +194,6 @@ export const removeAvatarService = async (userId) => {
   await safeExecute("UPDATE users SET avatar_url = NULL WHERE user_id = ?", [
     userId,
   ]);
-  await removeAvatarFile(users[0].avatar_url);
+  await removeAvatarFileIfUnused(users[0].avatar_url);
   return getProfileService(userId);
 };

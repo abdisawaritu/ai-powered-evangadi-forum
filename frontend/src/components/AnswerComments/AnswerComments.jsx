@@ -3,6 +3,7 @@ import { Check, MessageSquare, Pencil, Send, Trash2, X } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { isAuthoredByUser } from "../../lib/utils";
 import { answerCommentService } from "../../services/answerComment/answerComment.service.js";
+import useActionDialog from "../ActionDialog/useActionDialog.jsx";
 import styles from "./AnswerComments.module.css";
 
 const COMMENT_MAX_LENGTH = 2000;
@@ -50,6 +51,7 @@ export default function AnswerComments({ answerId }) {
   const [editDraft, setEditDraft] = useState("");
   const [savingCommentId, setSavingCommentId] = useState(null);
   const [deletingCommentId, setDeletingCommentId] = useState(null);
+  const [dialog, askDialog] = useActionDialog();
 
   useEffect(() => {
     let active = true;
@@ -129,19 +131,28 @@ export default function AnswerComments({ answerId }) {
   }
 
   async function deleteComment(commentId) {
-    if (!window.confirm("Delete this comment?")) return;
-    setDeletingCommentId(commentId);
     setError("");
-    try {
-      await answerCommentService.deleteAnswerComment(answerId, commentId);
-      setComments((current) =>
-        current.filter((comment) => comment.id !== commentId),
-      );
-    } catch (requestError) {
-      setError(errorMessage(requestError, "Unable to delete comment."));
-    } finally {
-      setDeletingCommentId(null);
-    }
+    await askDialog({
+      title: "Delete this comment?",
+      message: "The comment will be removed from this answer.",
+      confirmLabel: "Delete comment",
+      busyLabel: "Deleting...",
+      tone: "danger",
+      action: async () => {
+        setDeletingCommentId(commentId);
+        try {
+          await answerCommentService.deleteAnswerComment(answerId, commentId);
+          setComments((current) =>
+            current.filter((comment) => comment.id !== commentId),
+          );
+        } catch (requestError) {
+          // Shown inside the dialog, which stays open so the person can retry.
+          throw new Error(errorMessage(requestError, "Unable to delete comment."), { cause: requestError });
+        } finally {
+          setDeletingCommentId(null);
+        }
+      },
+    });
   }
 
   return (
@@ -264,6 +275,7 @@ export default function AnswerComments({ answerId }) {
           {error}
         </p>
       )}
+      {dialog}
       {user && (
         <form className={styles.comments__form} onSubmit={submitComment}>
           <textarea
