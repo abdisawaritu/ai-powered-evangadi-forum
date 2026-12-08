@@ -19,14 +19,14 @@ const SQL = {
   insertUser:
     "INSERT INTO users (first_name, last_name, email, password_hash) VALUES (?, ?, ?, ?)",
   login:
-    "SELECT user_id, first_name, last_name, email, password_hash, role, account_status, suspended_until, email_verified_at, token_version FROM users WHERE email = ? LIMIT 1",
+    "SELECT user_id, first_name, last_name, email, password_hash, role, account_status, suspended_until, email_verified_at, token_version, avatar_url FROM users WHERE email = ? LIMIT 1",
   clearSuspension:
     "UPDATE users SET account_status = 'active', suspended_until = NULL, suspension_reason = NULL WHERE user_id = ? AND account_status = 'suspended'",
   insertAudit:
     "INSERT INTO moderation_audit_logs (actor_id, target_type, target_id, action_type, note, metadata) VALUES (?, ?, ?, ?, ?, ?)",
   authenticate:
     "SELECT account_status, suspended_until, email_verified_at, token_version FROM users WHERE user_id = ? LIMIT 1",
-  me: "SELECT user_id, first_name, last_name, email, role, account_status, email_verified_at FROM users WHERE user_id = ? LIMIT 1",
+  me: "SELECT user_id, first_name, last_name, email, role, account_status, email_verified_at, avatar_url FROM users WHERE user_id = ? LIMIT 1",
   roleAndStatus: "SELECT role, account_status FROM users WHERE user_id = ? LIMIT 1",
   resendLookup:
     "SELECT user_id, first_name, email, account_status, email_verified_at FROM users WHERE email = ? LIMIT 1",
@@ -77,6 +77,7 @@ export const createAuthMemoryDb = ({ now } = {}) => {
           suspended_until: null,
           email_verified_at: null,
           token_version: 0,
+          avatar_url: null,
         };
         state.users.set(user.user_id, user);
         tokenDb.state.users.add(user.user_id);
@@ -204,6 +205,7 @@ export const createAuthMemoryDb = ({ now } = {}) => {
       suspendedUntil = null,
       verified = true,
       tokenVersion = 0,
+      avatarUrl = null,
     }) {
       const user = {
         user_id: state.nextUserId++,
@@ -216,6 +218,7 @@ export const createAuthMemoryDb = ({ now } = {}) => {
         suspended_until: suspendedUntil,
         email_verified_at: verified ? new Date(0) : null,
         token_version: tokenVersion,
+        avatar_url: avatarUrl,
       };
       state.users.set(user.user_id, user);
       tokenDb.state.users.add(user.user_id);

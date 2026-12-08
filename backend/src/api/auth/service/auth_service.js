@@ -85,6 +85,7 @@ export const registerService = async ({
     role: "user",
     accountStatus: "active",
     emailVerified: false,
+    avatarUrl: null,
   };
 };
 
@@ -103,7 +104,7 @@ export const loginService = async ({ email, password }) => {
   const sql = `
     SELECT user_id, first_name, last_name, email, password_hash,
            role, account_status, suspended_until,
-           email_verified_at, token_version
+           email_verified_at, token_version, avatar_url
     FROM users
     WHERE email = ? LIMIT 1
   `;
@@ -198,6 +199,8 @@ export const loginService = async ({ email, password }) => {
       role: user.role || "user",
       accountStatus: "active",
       emailVerified: true,
+      // Not in the token: it changes whenever the picture does.
+      avatarUrl: user.avatar_url ?? null,
     },
     token,
   };
@@ -213,7 +216,7 @@ export const loginService = async ({ email, password }) => {
 export const getCurrentUserService = async (userId) => {
   const rows = await safeExecute(
     `SELECT user_id, first_name, last_name, email, role, account_status,
-            email_verified_at
+            email_verified_at, avatar_url
      FROM users WHERE user_id = ? LIMIT 1`,
     [userId],
   );
@@ -231,5 +234,6 @@ export const getCurrentUserService = async (userId) => {
     role: user.role || "user",
     accountStatus: user.account_status || "active",
     emailVerified: Boolean(user.email_verified_at),
+    avatarUrl: user.avatar_url ?? null,
   };
 };

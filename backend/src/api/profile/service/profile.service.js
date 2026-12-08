@@ -1,6 +1,11 @@
 import { safeExecute } from "../../../../db/config.js";
 import { BadRequestError, NotFoundError } from "../../../utils/errors/index.js";
-import { removeAvatarFile } from "../avatar.upload.config.js";
+import path from "path";
+import {
+  AVATAR_PUBLIC_PATH,
+  avatarUploadRoot,
+  removeAvatarFile,
+} from "../avatar.upload.config.js";
 
 export const getProfileService = async (userId) => {
   const users = await safeExecute(
@@ -128,14 +133,21 @@ export const uploadAvatarService = async (userId, file) => {
   );
   if (!users.length) throw new NotFoundError("User profile not found");
 
-  const relativePath = file.path
-    .replace(/\\/g, "/")
-    .split("/uploads/avatars/")[1];
-  if (!relativePath) {
+  // The public URL mirrors the file's place inside the avatar folder (which
+  // may be moved with AVATAR_UPLOAD_DIR).
+  const relativePath = path
+    .relative(avatarUploadRoot(), path.resolve(file.path))
+    .split(path.sep)
+    .join("/");
+  if (
+    !relativePath ||
+    relativePath.startsWith("..") ||
+    path.isAbsolute(relativePath)
+  ) {
     throw new BadRequestError("Upload was not stored in the avatar folder");
   }
 
-  const avatarUrl = `/uploads/avatars/${relativePath}`;
+  const avatarUrl = `${AVATAR_PUBLIC_PATH}/${relativePath}`;
   await safeExecute("UPDATE users SET avatar_url = ? WHERE user_id = ?", [
     avatarUrl,
     userId,

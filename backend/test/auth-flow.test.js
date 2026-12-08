@@ -176,6 +176,7 @@ describe("registration", () => {
         role: "user",
         accountStatus: "active",
         emailVerified: false,
+        avatarUrl: null,
       },
     );
     assert.equal(response.body.token, undefined, "registration must not sign anyone in");
@@ -984,6 +985,35 @@ describe("sessions and existing access rules", () => {
 
     assert.equal(response.status, 200);
     assert.equal(response.body.user.emailVerified, true);
+  });
+
+  test("sign-in and /auth/me return the profile picture, so it survives a reload", async () => {
+    const avatarUrl = "/uploads/avatars/9/1700000000000-abc.png";
+    const user = await mem.addUser({ email: "pic@example.com", avatarUrl });
+
+    const signIn = await login("pic@example.com", "correct-password-1");
+    assert.equal(signIn.status, 200);
+    assert.equal(signIn.body.user.avatarUrl, avatarUrl);
+    // The picture changes independently of the session, so it is not a claim.
+    assert.equal(jwt.decode(signIn.body.token).avatarUrl, undefined);
+
+    const me = await call("/auth/me", { method: "GET", token: signIn.body.token });
+    assert.equal(me.status, 200);
+    assert.equal(me.body.user.avatarUrl, avatarUrl);
+
+    // A removed picture is reported as null, which clears it in the browser.
+    user.avatar_url = null;
+    const after = await call("/auth/me", { method: "GET", token: signIn.body.token });
+    assert.equal(after.body.user.avatarUrl, null);
+    assert.ok(Object.hasOwn(after.body.user, "avatarUrl"));
+  });
+
+  test("accounts without a picture get avatarUrl null on sign-in and /auth/me", async () => {
+    const user = await mem.addUser({ email: "nopic@example.com" });
+    const signIn = await login("nopic@example.com", "correct-password-1");
+    assert.equal(signIn.body.user.avatarUrl, null);
+    const me = await call("/auth/me", { method: "GET", token: signedToken(user) });
+    assert.equal(me.body.user.avatarUrl, null);
   });
 
   test("a token signed before this feature (no version claim) keeps working", async () => {

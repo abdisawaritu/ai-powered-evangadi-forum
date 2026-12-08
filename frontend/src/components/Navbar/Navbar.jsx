@@ -1,17 +1,11 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Search, LogOut, Sparkles, PanelLeft } from "lucide-react";
+import { avatarSource } from "../../lib/userDisplay.js";
 import styles from "./Navbar.module.css";
 
 /** The backend rejects semantic queries shorter than this (GET /api/questions/search). */
 const MIN_SEMANTIC_LENGTH = 5;
-const API_BASE_URL =
-  import.meta.env?.VITE_API_BASE_URL || "http://localhost:3777";
-
-function resolveAvatarUrl(url) {
-  if (!url) return null;
-  return url.startsWith("/") ? `${API_BASE_URL}${url}` : url;
-}
 
 /**
  * Top bar: page title, debounced text search → `/dashboard?q=…`, optional AI semantic search.
@@ -138,12 +132,7 @@ export default function Navbar({
           </span>
           <div className={styles["navbar__user-avatar"]}>
             <img
-              src={
-                resolveAvatarUrl(user?.avatarUrl || user?.avatar) ||
-                `https://ui-avatars.com/api/?name=${
-                  user?.firstName || "User"
-                }+${user?.lastName || ""}&background=random`
-              }
+              src={avatarSource(user)}
               alt="avatar"
               referrerPolicy="no-referrer"
             />

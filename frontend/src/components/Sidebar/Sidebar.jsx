@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
+import { avatarSource, roleLabel } from "../../lib/userDisplay.js";
 import styles from "./Sidebar.module.css";
 
 /**
@@ -47,14 +48,6 @@ export default function Sidebar({
           },
         ]
       : NAV_ITEMS;
-
-  const API_BASE_URL =
-    import.meta.env?.VITE_API_BASE_URL || "http://localhost:3777";
-
-  function resolveAvatarUrl(url) {
-    if (!url) return null;
-    return url.startsWith("/") ? `${API_BASE_URL}${url}` : url;
-  }
 
   return (
     <>
@@ -171,49 +164,17 @@ export default function Sidebar({
           >
             <div className={styles.sidebar__avatar}>
               <img
-                src={
-                  resolveAvatarUrl(user?.avatarUrl || user?.avatar) ||
-                  `https://ui-avatars.com/api/?name=${
-                    user?.firstName || "User"
-                  }+${user?.lastName || ""}&background=random`
-                }
+                src={avatarSource(user)}
                 alt={`${user?.firstName} ${user?.lastName}`}
                 className={styles["sidebar__avatar-image"]}
                 referrerPolicy="no-referrer"
               />
-          <div className={styles.sidebar__user}>
-            <div className={styles.sidebar__profile}>
-              <div className={styles.sidebar__avatar}>
-                <img
-                  src={
-                    user?.avatar ||
-                    `https://ui-avatars.com/api/?name=${
-                      user?.firstName || "User"
-                    }+${user?.lastName || ""}&background=random`
-                  }
-                  alt={`${user?.firstName} ${user?.lastName}`}
-                  className={styles["sidebar__avatar-image"]}
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-              <div className={styles.sidebar__info}>
-                <p className={styles.sidebar__name}>
-                  {user?.firstName} {user?.lastName}
-                </p>
-                <p className={styles.sidebar__role}>
-                  {user?.role === "admin"
-                    ? "Administrator"
-                    : user?.role === "moderator"
-                      ? "Moderator"
-                      : "Learner"}
-                </p>
-              </div>
             </div>
             <div className={styles.sidebar__info}>
               <p className={styles.sidebar__name}>
                 {user?.firstName} {user?.lastName}
               </p>
-              <p className={styles.sidebar__role}>Learner</p>
+              <p className={styles.sidebar__role}>{roleLabel(user?.role)}</p>
             </div>
           </button>
         </div>
