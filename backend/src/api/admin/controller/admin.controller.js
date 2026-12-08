@@ -15,7 +15,20 @@ import {
   deleteAdminAnswerService,
   getAdminUserDetailService,
   releaseAdminReportClaimService,
+  listAdminDocumentsService,
 } from "../service/admin.service.js";
+
+// Email addresses are account data: administrators see them, moderators
+// work with names only.
+const EMAIL_FIELDS = ["email", "target_email"];
+const forViewer = (req, rows) =>
+  req.user.role === "admin"
+    ? rows
+    : rows.map((row) => {
+        const visible = { ...row };
+        for (const field of EMAIL_FIELDS) delete visible[field];
+        return visible;
+      });
 
 const listOptions = (req) => ({
   page: req.query.page,
@@ -83,7 +96,9 @@ export const updateAdminUserAccountStateController = async (req, res, next) => {
 export const listAdminQuestionsController = async (req, res, next) => {
   try {
     const { data, meta } = await listAdminQuestionsService(listOptions(req));
-    res.status(StatusCodes.OK).json({ success: true, data, meta });
+    res
+      .status(StatusCodes.OK)
+      .json({ success: true, data: forViewer(req, data), meta });
   } catch (error) {
     next(error);
   }
@@ -92,6 +107,17 @@ export const listAdminQuestionsController = async (req, res, next) => {
 export const listAdminAnswersController = async (req, res, next) => {
   try {
     const { data, meta } = await listAdminAnswersService(listOptions(req));
+    res
+      .status(StatusCodes.OK)
+      .json({ success: true, data: forViewer(req, data), meta });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listAdminDocumentsController = async (req, res, next) => {
+  try {
+    const { data, meta } = await listAdminDocumentsService(listOptions(req));
     res.status(StatusCodes.OK).json({ success: true, data, meta });
   } catch (error) {
     next(error);
@@ -128,8 +154,13 @@ export const moderateAnswerController = async (req, res, next) => {
 
 export const listAdminAuditLogsController = async (req, res, next) => {
   try {
-    const { data, meta } = await listAdminAuditLogsService(listOptions(req));
-    res.status(StatusCodes.OK).json({ success: true, data, meta });
+    const { data, meta } = await listAdminAuditLogsService({
+      ...listOptions(req),
+      actorRole: req.user.role,
+    });
+    res
+      .status(StatusCodes.OK)
+      .json({ success: true, data: forViewer(req, data), meta });
   } catch (error) {
     next(error);
   }
@@ -140,8 +171,11 @@ export const listAdminReportsController = async (req, res, next) => {
     const { data, meta } = await listAdminReportsService({
       ...listOptions(req),
       targetType: req.query.targetType,
+      reportId: req.query.reportId,
     });
-    res.status(StatusCodes.OK).json({ success: true, data, meta });
+    res
+      .status(StatusCodes.OK)
+      .json({ success: true, data: forViewer(req, data), meta });
   } catch (error) {
     next(error);
   }

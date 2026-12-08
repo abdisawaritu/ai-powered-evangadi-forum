@@ -92,6 +92,16 @@ export const adminListValidation = [
   validationErrorHandler,
 ];
 
+/** The question and answer lists: search plus an optional moderation status. */
+export const adminContentListValidation = [
+  ...adminListValidation,
+  query("status")
+    .optional()
+    .isIn(["visible", "hidden", "deleted"])
+    .withMessage("Invalid moderation status"),
+  validationErrorHandler,
+];
+
 export const adminUserListValidation = [
   ...adminListValidation,
   query("role")
@@ -135,12 +145,13 @@ export const reportReviewValidation = [
         throw new Error("Suspension days are required");
       return true;
     }),
+  // For a suspension or ban the note becomes the account's stored reason.
   body("note").custom((note, { req }) => {
-    if (req.body.action !== "suspend") return true;
+    const kind = { suspend: "Suspension", ban: "Ban" }[req.body.action];
+    if (!kind) return true;
     if (typeof note !== "string" || !note.trim())
-      throw new Error("Suspension reason is required");
-    if (note.trim().length > 500)
-      throw new Error("Suspension reason is too long");
+      throw new Error(`${kind} reason is required`);
+    if (note.trim().length > 500) throw new Error(`${kind} reason is too long`);
     return true;
   }),
   validationErrorHandler,
@@ -176,6 +187,10 @@ export const reportListValidation = [
     .optional()
     .isIn(["question", "answer", "user"])
     .withMessage("Invalid report target type"),
+  query("reportId")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("Report ID must be a positive integer"),
   validationErrorHandler,
 ];
 

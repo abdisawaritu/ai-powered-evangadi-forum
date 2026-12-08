@@ -170,7 +170,13 @@ export default function Sidebar({
                 <p className={styles.sidebar__name}>
                   {user?.firstName} {user?.lastName}
                 </p>
-                <p className={styles.sidebar__role}>Learner</p>
+                <p className={styles.sidebar__role}>
+                  {user?.role === "admin"
+                    ? "Administrator"
+                    : user?.role === "moderator"
+                      ? "Moderator"
+                      : "Learner"}
+                </p>
               </div>
             </div>
           </div>

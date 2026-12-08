@@ -61,6 +61,10 @@ export const adminService = {
       null,
     );
   },
+  /** Every user's documents (administrators only). */
+  async getDocuments(params = {}) {
+    return unwrapPage(await apiClient.get("/api/admin/documents", { params }));
+  },
   async getAuditLogs(params = {}) {
     return unwrapPage(await apiClient.get("/api/admin/audit-logs", { params }));
   },
