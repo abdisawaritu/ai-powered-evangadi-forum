@@ -60,6 +60,47 @@
   line-height: 1;
   color: var(--text-primary);
 }
+/* Placeholder for a count that has not loaded yet. */
+.metricSkeleton {
+  display: block;
+  width: 3.5rem;
+  height: 1.875rem;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--border) 25%, #f1f5f9 50%, var(--border) 75%);
+  background-size: 200% 100%;
+  animation: metricSkeleton 1.2s ease-in-out infinite;
+}
+@keyframes metricSkeleton {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .metricSkeleton {
+    animation: none;
+  }
+}
+/* A failed statistics request, with its Retry button. */
+.metricsError {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid #fecaca;
+  background: var(--error-light);
+  color: #991b1b;
+  border-radius: var(--radius-md);
+  padding: 0.75rem 1rem;
+}
+.metricsError p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
 .tabs {
   display: flex;
   gap: 0.5rem;

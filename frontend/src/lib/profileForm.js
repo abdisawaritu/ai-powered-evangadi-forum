@@ -1,12 +1,24 @@
 // The profile edit form: checks and the PATCH /api/profile body.
 //
-// The avatar field starts as the saved picture, which for an uploaded file
-// is a server path ("/uploads/avatars/…"), not an http(s) URL. That value is
-// neither re-checked nor re-sent: only a changed field is, so saving a name or
-// bio never rejects or replaces an uploaded picture.
+// The Avatar URL field is only for a picture on the web. An uploaded picture
+// is saved as a server path ("/uploads/avatars/…"), which is never shown in
+// the field: it starts empty then, and leaving it empty keeps the upload.
+// Only a changed field is checked and sent, so saving a name or bio never
+// rejects or replaces the current picture.
+
+/** The saved picture as the field shows it: external URLs only. */
+export function externalAvatarUrl(savedAvatarUrl) {
+  const saved = (savedAvatarUrl || "").trim();
+  return /^https?:\/\//i.test(saved) ? saved : "";
+}
+
+/** Whether the saved picture is an uploaded file (a server path). */
+export function hasUploadedAvatar(savedAvatarUrl) {
+  return Boolean(savedAvatarUrl) && !externalAvatarUrl(savedAvatarUrl);
+}
 
 const sameAvatar = (formValue, savedAvatarUrl) =>
-  (formValue || "").trim() === (savedAvatarUrl || "").trim();
+  (formValue || "").trim() === externalAvatarUrl(savedAvatarUrl);
 
 /** The first problem with the form, or "" when it can be saved. */
 export function validateProfileForm(form, savedAvatarUrl) {

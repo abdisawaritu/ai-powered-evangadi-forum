@@ -62,6 +62,36 @@
   display: none;
 }
 
+/* Above the site translator (z-index 1000) while the chat is open, so the
+   translator never covers the conversation or the message box. */
+.widgetOpen {
+  z-index: 1050;
+}
+
+/* The text label is shown on larger screens only; phones keep the round,
+   icon-only launcher (the button keeps its aria-label either way). */
+.launcherLabel {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .launcher {
+    width: auto;
+    height: 3.25rem;
+    grid-auto-flow: column;
+    gap: 0.5rem;
+    padding: 0 1.15rem 0 0.95rem;
+  }
+
+  .launcherLabel {
+    display: inline;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+}
+
 .window {
   width: min(25rem, calc(100vw - 2.5rem));
   height: min(38rem, calc(100vh - 7.5rem));

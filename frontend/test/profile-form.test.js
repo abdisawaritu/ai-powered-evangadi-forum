@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  externalAvatarUrl,
+  hasUploadedAvatar,
   profileUpdatePayload,
   validateProfileForm,
 } from "../src/lib/profileForm.js";
@@ -14,8 +16,19 @@ const form = (overrides = {}) => ({
   ...overrides,
 });
 
-test("an uploaded picture (server path) does not block saving other fields", () => {
-  const f = form({ avatarUrl: UPLOADED, bio: "New bio" });
+test("the Avatar URL field never shows the server path of an uploaded picture", () => {
+  assert.equal(externalAvatarUrl(UPLOADED), "");
+  assert.equal(externalAvatarUrl(null), "");
+  assert.equal(externalAvatarUrl("https://cdn.example.com/me.png"), "https://cdn.example.com/me.png");
+  assert.equal(externalAvatarUrl("http://cdn.example.com/me.png"), "http://cdn.example.com/me.png");
+  assert.equal(hasUploadedAvatar(UPLOADED), true);
+  assert.equal(hasUploadedAvatar("https://cdn.example.com/me.png"), false);
+  assert.equal(hasUploadedAvatar(null), false);
+});
+
+test("an uploaded picture does not block saving other fields", () => {
+  // The field starts empty when the saved picture is an upload.
+  const f = form({ avatarUrl: externalAvatarUrl(UPLOADED), bio: "New bio" });
   assert.equal(validateProfileForm(f, UPLOADED), "");
   assert.deepEqual(profileUpdatePayload(f, UPLOADED), {
     firstName: "Abebe",
@@ -35,8 +48,13 @@ test("a changed avatar URL is checked and sent", () => {
   assert.equal(profileUpdatePayload(f, UPLOADED).avatarUrl, "https://cdn.example.com/me.png");
 });
 
-test("clearing the avatar field sends null", () => {
-  assert.equal(profileUpdatePayload(form({ avatarUrl: "  " }), UPLOADED).avatarUrl, null);
+test("clearing an external avatar URL sends null", () => {
+  assert.equal(profileUpdatePayload(form({ avatarUrl: "  " }), "https://x.example/a.png").avatarUrl, null);
+});
+
+test("leaving the field empty keeps an uploaded picture", () => {
+  assert.equal("avatarUrl" in profileUpdatePayload(form({ avatarUrl: "" }), UPLOADED), false);
+  assert.equal("avatarUrl" in profileUpdatePayload(form({ avatarUrl: "   " }), UPLOADED), false);
 });
 
 test("invalid changes are reported with the same messages as before", () => {

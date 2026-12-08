@@ -13,6 +13,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import Pagination from "../../components/Pagination/Pagination.jsx";
 import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from "../../lib/pagination.js";
 import { adminService } from "../../services/admin/admin.service.js";
+import useActionDialog from "../../components/ActionDialog/useActionDialog.jsx";
 import {
   ACTION_OPTIONS,
   accountStatusLabel,
@@ -25,6 +26,7 @@ import {
   isStaleClaim,
   reportAccess as reportAccessFor,
 } from "./adminHelpers.js";
+import useAdminOverview from "./useAdminOverview.js";
 import styles from "./Admin.module.css";
 
 const TABS = [
@@ -49,6 +51,41 @@ const USER_DETAIL_DEFAULTS = {
 
 const fullName = (first, last) => `${first || ""} ${last || ""}`.trim();
 
+// The server's own explanation (`{ msg }`) when it sent one, for messages shown
+// inside a dialog; otherwise the request error or a fallback.
+const apiErrorMessage = (err, fallback) =>
+  err?.response?.data?.msg || err?.message || fallback;
+
+// Limits the server checks: account reasons up to 255 characters, moderation
+// and report notes up to 500, suspensions from 1 to 365 days.
+const ACCOUNT_REASON_MAX = 255;
+const NOTE_MAX = 500;
+const PERMANENT_DELETE_PHRASE = "PERMANENTLY DELETE";
+
+const reasonField = (
+  label,
+  { name = "reason", required = true, maxLength = NOTE_MAX, defaultValue } = {},
+) => ({
+  name,
+  label,
+  type: "textarea",
+  required,
+  maxLength,
+  defaultValue,
+  hint: "Recorded in the audit log.",
+});
+
+const suspensionDaysField = () => ({
+  name: "suspensionDays",
+  label: "Suspension length (days)",
+  type: "number",
+  required: true,
+  min: 1,
+  max: 365,
+  defaultValue: 7,
+  hint: "A whole number from 1 to 365.",
+});
+
 // Each tab reads one page at a time from the server, which also does the
 // searching, so a search covers every record and not just the page on screen.
 const PAGED_TABS = {
@@ -70,7 +107,10 @@ export default function Admin() {
     (tab) =>
       isAdmin || ["questions", "answers", "reports", "audit"].includes(tab.id),
   );
-  const [overview, setOverview] = useState(null);
+  const [overviewState, loadOverview] = useAdminOverview(
+    isAdmin || isModerator,
+  );
+  const overview = overviewState.data;
   const [activeTab, setActiveTab] = useState(isModerator ? "reports" : "users");
   // `searchInput` is what is typed; `search` is what is applied after a pause.
   const [searchInput, setSearchInput] = useState("");
@@ -112,6 +152,7 @@ export default function Admin() {
   // Only the newest user-detail request may update the screen, so a slow
   // answer for an earlier user (or page) never replaces a newer one.
   const userRequestId = useRef(0);
+  const [dialog, askDialog] = useActionDialog();
 
   // Loading is derived: the rows on screen belong to another view until the
   // request for this tab, page and search has answered.
@@ -130,14 +171,6 @@ export default function Admin() {
       : undefined;
   const currentReport = listedReport || selectedReport;
 
-  const loadOverview = async () => {
-    if (!isAdmin && !isModerator) return;
-    try {
-      setOverview(await adminService.getOverview());
-    } catch (err) {
-      setError(err.message || "Unable to load administration data.");
-    }
-  };
 
   // Reads the overview counts and the open list again (after a change).
   const refresh = () => {
@@ -145,22 +178,6 @@ export default function Admin() {
     setReloadToken((token) => token + 1);
   };
 
-  useEffect(() => {
-    if (!isAdmin && !isModerator) return undefined;
-    let mounted = true;
-    adminService
-      .getOverview()
-      .then((data) => {
-        if (mounted) setOverview(data);
-      })
-      .catch((err) => {
-        if (mounted)
-          setError(err.message || "Unable to load administration data.");
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [isAdmin, isModerator]);
 
   // Apply the typed search shortly after typing stops, starting at page 1.
   useEffect(() => {
@@ -302,136 +319,163 @@ export default function Admin() {
 
   const changeRole = async (row, role) => {
     const userId = row.user_id;
-    if (
-      !window.confirm(
-        `Change ${fullName(row.first_name, row.last_name) || "this user"}'s role from ${row.role} to ${role}?`,
-      )
-    )
-      return;
-    try {
-      setBusy(`role-${userId}`);
-      setError("");
-      await adminService.updateUserRole(userId, role);
-      setResult((existing) => ({
-        ...existing,
-        rows: existing.rows.map((row) =>
-          row.user_id === userId ? { ...row, role } : row,
-        ),
-      }));
-      refresh();
-    } catch (err) {
-      setError(err.message || "Unable to update user role.");
-    } finally {
-      setBusy("");
-    }
+    setError("");
+    await askDialog({
+      title: "Change this user's role?",
+      message: `Change ${fullName(row.first_name, row.last_name) || "this user"}'s role from ${row.role} to ${role}?`,
+      confirmLabel: "Change role",
+      busyLabel: "Saving...",
+      action: async () => {
+        setBusy(`role-${userId}`);
+        try {
+          await adminService.updateUserRole(userId, role);
+          setResult((existing) => ({
+            ...existing,
+            rows: existing.rows.map((row) =>
+              row.user_id === userId ? { ...row, role } : row,
+            ),
+          }));
+          refresh();
+        } catch (err) {
+          throw new Error(apiErrorMessage(err, "Unable to update user role."), { cause: err });
+        } finally {
+          setBusy("");
+        }
+      },
+    });
+  };
+
+  // The dialog text and fields for each account state change. The reason is
+  // kept in the audit log (and, for a suspension or ban, shown as its reason).
+  const ACCOUNT_STATE_DIALOGS = {
+    suspended: {
+      title: "Suspend this account?",
+      message: (name) =>
+        `${name} will be suspended for the number of days you choose.`,
+      confirmLabel: "Suspend account",
+      tone: "danger",
+      fields: [
+        suspensionDaysField(),
+        reasonField("Suspension reason", { maxLength: ACCOUNT_REASON_MAX }),
+      ],
+    },
+    banned: {
+      title: "Ban this account?",
+      message: (name) => `${name} will be banned until an administrator restores the account.`,
+      confirmLabel: "Ban account",
+      tone: "danger",
+      fields: [reasonField("Ban reason", { maxLength: ACCOUNT_REASON_MAX })],
+    },
+    active: {
+      title: "Restore this account?",
+      message: (name) => `${name}'s account will be active again.`,
+      confirmLabel: "Restore account",
+      tone: "primary",
+      fields: [
+        reasonField("Reason for restoring this account", {
+          required: false,
+          maxLength: ACCOUNT_REASON_MAX,
+          defaultValue: "Account restored by administrator",
+        }),
+      ],
+    },
   };
 
   const changeAccountState = async (row, state) => {
-    let suspensionDays;
-    let reason;
-    if (state === "suspended") {
-      const daysInput = window.prompt(
-        "Suspension duration in days (1–365):",
-        "7",
-      );
-      if (daysInput === null) return;
-      suspensionDays = Number(daysInput);
-      if (
-        !Number.isInteger(suspensionDays) ||
-        suspensionDays < 1 ||
-        suspensionDays > 365
-      ) {
-        setError("Suspension days must be between 1 and 365.");
-        return;
-      }
-      reason = window.prompt("Suspension reason:");
-      if (!reason?.trim()) {
-        setError("Suspension reason is required.");
-        return;
-      }
-    } else if (state === "banned") {
-      reason = window.prompt("Ban reason:");
-      if (!reason?.trim()) {
-        setError("Ban reason is required.");
-        return;
-      }
-    } else if (state === "active") {
-      // The reason is kept in the audit log with the restoration.
-      reason = window.prompt(
-        "Reason for restoring this account:",
-        "Account restored by administrator",
-      );
-      if (reason === null) return;
-    }
-    try {
-      setBusy(`account-${row.user_id}-${state}`);
-      setError("");
-      await adminService.updateUserAccountState(row.user_id, {
-        state,
-        suspensionDays: state === "suspended" ? suspensionDays : undefined,
-        reason: reason?.trim() || undefined,
-      });
-      refresh();
-      // The profile dialog shows the new state and history entry at once.
-      if (selectedUser?.profile.user_id === row.user_id)
-        openUser(row.user_id, {
-          filter: historyFilter,
-          page: 1,
-          limit: historyLimit,
-        });
-    } catch (err) {
-      setError(err.message || "Unable to update account state.");
-    } finally {
-      setBusy("");
-    }
-  };
-
-  // The moderator's own reason is what the audit log keeps.
-  const askReason = (question) => {
-    const reason = window.prompt(question);
-    if (reason === null) return null;
-    if (!reason.trim()) {
-      setError("A reason is required.");
-      return null;
-    }
-    return reason.trim();
-  };
-
-  const MODERATION_QUESTIONS = {
-    visible: "Reason for restoring this",
-    hidden: "Reason for hiding this",
-    deleted: "Reason for removing this",
-  };
-
-  const moderateQuestion = async (questionId, action) => {
+    const config = ACCOUNT_STATE_DIALOGS[state];
+    if (!config) return;
+    const name = fullName(row.first_name, row.last_name) || "This user";
     setError("");
-    const note = askReason(`${MODERATION_QUESTIONS[action]} question:`);
-    if (!note) return;
-    try {
-      setBusy(`question-${questionId}-${action}`);
-      await adminService.moderateQuestion(questionId, { action, note });
-      refresh();
-    } catch (err) {
-      setError(err.message || "Unable to moderate question.");
-    } finally {
-      setBusy("");
-    }
+    await askDialog({
+      ...config,
+      message: config.message(name),
+      busyLabel: "Saving...",
+      action: async ({ suspensionDays, reason }) => {
+        setBusy(`account-${row.user_id}-${state}`);
+        try {
+          await adminService.updateUserAccountState(row.user_id, {
+            state,
+            suspensionDays: state === "suspended" ? suspensionDays : undefined,
+            reason: reason || undefined,
+          });
+        } catch (err) {
+          throw new Error(apiErrorMessage(err, "Unable to update account state."), { cause: err });
+        } finally {
+          setBusy("");
+        }
+        refresh();
+        // The profile dialog shows the new state and history entry at once.
+        if (selectedUser?.profile.user_id === row.user_id)
+          openUser(row.user_id, {
+            filter: historyFilter,
+            page: 1,
+            limit: historyLimit,
+          });
+      },
+    });
   };
 
-  const moderateAnswer = async (answerId, action) => {
-    setError("");
-    const note = askReason(`${MODERATION_QUESTIONS[action]} answer:`);
-    if (!note) return;
-    try {
-      setBusy(`answer-${answerId}-${action}`);
-      await adminService.moderateAnswer(answerId, { action, note });
-      refresh();
-    } catch (err) {
-      setError(err.message || "Unable to moderate answer.");
-    } finally {
-      setBusy("");
-    }
+  // Visible / Hide / Remove for a question or an answer. The moderator's own
+  // reason is what the audit log keeps.
+  const MODERATION_DIALOGS = {
+    visible: {
+      title: (kind) => `Restore this ${kind}?`,
+      message: (kind) => `The ${kind} will be visible in the forum again.`,
+      confirmLabel: "Restore",
+      reasonLabel: "Reason for restoring",
+      tone: "primary",
+    },
+    hidden: {
+      title: (kind) => `Hide this ${kind}?`,
+      message: (kind) => `The ${kind} will be hidden from the forum.`,
+      confirmLabel: "Hide",
+      reasonLabel: "Reason for hiding",
+      tone: "primary",
+    },
+    deleted: {
+      title: (kind) => `Remove this ${kind}?`,
+      message: (kind) =>
+        `The ${kind} will be marked as removed and taken out of the forum. This is not a permanent deletion.`,
+      confirmLabel: "Remove",
+      reasonLabel: "Reason for removing",
+      tone: "danger",
+    },
   };
+
+  const moderateContent = async (kind, id, action, moderate) => {
+    const config = MODERATION_DIALOGS[action];
+    if (!config) return;
+    setError("");
+    await askDialog({
+      title: config.title(kind),
+      message: config.message(kind),
+      confirmLabel: config.confirmLabel,
+      busyLabel: "Saving...",
+      tone: config.tone,
+      fields: [reasonField(config.reasonLabel, { name: "note" })],
+      action: async ({ note }) => {
+        setBusy(`${kind}-${id}-${action}`);
+        try {
+          await moderate(id, { action, note });
+          refresh();
+        } catch (err) {
+          throw new Error(apiErrorMessage(err, `Unable to moderate ${kind}.`), { cause: err });
+        } finally {
+          setBusy("");
+        }
+      },
+    });
+  };
+
+  const moderateQuestion = (questionId, action) =>
+    moderateContent("question", questionId, action, (id, body) =>
+      adminService.moderateQuestion(id, body),
+    );
+
+  const moderateAnswer = (answerId, action) =>
+    moderateContent("answer", answerId, action, (id, body) =>
+      adminService.moderateAnswer(id, body),
+    );
 
   // A row's main area opens its page only when that page will show it;
   // hidden or removed content would open a "not found" page.
@@ -483,9 +527,17 @@ export default function Admin() {
 
   // An administrator reviewing a report they filed confirms it first (the
   // server records it); moderators cannot.
-  const confirmOwnReport = (report) =>
+  const OWN_REPORT_WARNING =
+    "You filed this report. Reviewing your own report is recorded with the review.";
+  const confirmOwnReport = async (report) =>
     !reportAccess(report).ownReport ||
-    window.confirm("You filed this report. Review it yourself anyway?");
+    Boolean(
+      await askDialog({
+        title: "Review your own report?",
+        message: OWN_REPORT_WARNING,
+        confirmLabel: "Review anyway",
+      }),
+    );
 
   const reviewerName = (report) =>
     Number(report.under_review_by) === Number(user?.id)
@@ -509,7 +561,8 @@ export default function Admin() {
   };
 
   const claimReport = async (report) => {
-    if (!confirmOwnReport(report)) return;
+    setError("");
+    if (!(await confirmOwnReport(report))) return;
     try {
       setBusy(`report-${report.report_id}-claim`);
       setError("");
@@ -535,102 +588,141 @@ export default function Admin() {
 
   const releaseReport = async (report) => {
     const { claimedByMe } = reportAccess(report);
-    let note;
-    if (!claimedByMe) {
-      // Releasing someone else's claim is an override: say why.
-      if (
-        !window.confirm(
-          `This report is being reviewed by ${reviewerName(report)}. Release their claim?`,
-        )
-      )
-        return;
-      setError("");
-      note = askReason("Reason for releasing their claim:");
-      if (!note) return;
-    }
-    try {
+    const release = async (note) => {
       setBusy(`report-${report.report_id}-release`);
-      setError("");
-      await adminService.releaseReport(report.report_id, note ? { note } : {});
-      patchReport(report.report_id, {
-        status: "pending",
-        under_review_by: null,
-        under_review_at: null,
-        under_reviewer_first_name: null,
-        under_reviewer_last_name: null,
-      });
-      refresh();
-    } catch (err) {
-      setError(err.message || "Unable to release this report.");
-      refresh();
-    } finally {
-      setBusy("");
+      try {
+        await adminService.releaseReport(report.report_id, note ? { note } : {});
+        patchReport(report.report_id, {
+          status: "pending",
+          under_review_by: null,
+          under_review_at: null,
+          under_reviewer_first_name: null,
+          under_reviewer_last_name: null,
+        });
+        refresh();
+      } catch (err) {
+        refresh();
+        throw new Error(apiErrorMessage(err, "Unable to release this report."), { cause: err });
+      } finally {
+        setBusy("");
+      }
+    };
+    setError("");
+    if (claimedByMe) {
+      try {
+        await release();
+      } catch (err) {
+        setError(err.message);
+      }
+      return;
     }
+    // Releasing someone else's claim is an override: say why.
+    await askDialog({
+      title: "Release this claim?",
+      message: `This report is being reviewed by ${reviewerName(report)}. Releasing their claim returns it to the pending queue.`,
+      confirmLabel: "Release claim",
+      busyLabel: "Releasing...",
+      fields: [
+        reasonField("Reason for releasing their claim", { name: "note" }),
+      ],
+      action: ({ note }) => release(note),
+    });
   };
 
+  // The dialog for each report decision. For a ban the reason is also the
+  // stored ban reason.
+  const REVIEW_DIALOGS = {
+    none: {
+      title: "Dismiss this report?",
+      message: "The report will be closed without any action on the content or account.",
+      confirmLabel: "Dismiss report",
+      reasonLabel: "Why is this report being dismissed?",
+      tone: "primary",
+    },
+    hide: {
+      title: "Hide the reported content?",
+      message: "The reported content will be hidden from the forum and the report resolved.",
+      confirmLabel: "Hide content",
+      reasonLabel: "Reason for hiding this content",
+      tone: "primary",
+    },
+    delete: {
+      title: "Remove the reported content?",
+      message: "The reported content will be marked as removed and the report resolved.",
+      confirmLabel: "Remove content",
+      reasonLabel: "Reason for removing this content",
+      tone: "danger",
+    },
+    suspend: {
+      title: "Suspend the reported user?",
+      message: "The reported user will be suspended for the number of days you choose and the report resolved.",
+      confirmLabel: "Suspend user",
+      reasonLabel: "Suspension reason",
+      tone: "danger",
+    },
+    ban: {
+      title: "Ban the reported user?",
+      message: "The reported user will be banned and the report resolved.",
+      confirmLabel: "Ban user",
+      reasonLabel: "Ban reason",
+      tone: "danger",
+    },
+  };
+
+  // Resolves true when the decision was saved, false when it was cancelled.
   const reviewReport = async (report, status, action = "none") => {
+    const config = REVIEW_DIALOGS[action];
+    if (!config) return false;
     const access = reportAccess(report);
-    if (
-      access.claimedByOther &&
-      !window.confirm(
-        `This report is being reviewed by ${reviewerName(report)}. Override their claim and decide it now?`,
-      )
-    )
-      return false;
-    // Already confirmed when the administrator started the review.
-    if (!access.claimedByMe && !confirmOwnReport(report)) return false;
     setError("");
-    let suspensionDays;
-    let note;
-    if (action === "suspend") {
-      const daysInput = window.prompt(
-        "Suspension duration in days (1–365):",
-        "7",
+    // Overriding another reviewer's claim, or deciding a report you filed
+    // (already confirmed when you started reviewing it), is said up front.
+    const warnings = [];
+    if (access.claimedByOther) {
+      warnings.push(
+        `This report is being reviewed by ${reviewerName(report)}. Deciding it now overrides their claim.`,
       );
-      if (daysInput === null) return false;
-      suspensionDays = Number(daysInput);
-      if (
-        !Number.isInteger(suspensionDays) ||
-        suspensionDays < 1 ||
-        suspensionDays > 365
-      ) {
-        setError("Suspension days must be between 1 and 365.");
-        return false;
-      }
-      note = window.prompt("Suspension reason:");
-      if (!note?.trim()) {
-        setError("Suspension reason is required.");
-        return false;
-      }
-    } else {
-      // The reviewer's own reason; for a ban it is also the stored ban reason.
-      note = askReason(
-        {
-          none: "Why is this report being dismissed?",
-          hide: "Reason for hiding this content:",
-          delete: "Reason for removing this content:",
-          ban: "Ban reason:",
-        }[action],
-      );
-      if (!note) return false;
     }
-    try {
-      setBusy(`report-${report.report_id}-${status}-${action}`);
-      setError("");
-      await adminService.reviewReport(report.report_id, {
-        status,
-        action,
-        suspensionDays: action === "suspend" ? suspensionDays : undefined,
-        note,
-      });
-      refresh();
-      return true;
-    } catch (err) {
-      setError(err.message || "Unable to review report.");
-      return false;
-    } finally {
-      setBusy("");
+    if (!access.claimedByMe && access.ownReport) {
+      warnings.push(OWN_REPORT_WARNING);
     }
+    const saved = await askDialog({
+      title: config.title,
+      message: (
+        <>
+          {warnings.map((warning) => (
+            <p key={warning}>
+              <strong>{warning}</strong>
+            </p>
+          ))}
+          <p>{config.message}</p>
+        </>
+      ),
+      confirmLabel: warnings.length ? `${config.confirmLabel} anyway` : config.confirmLabel,
+      busyLabel: "Saving...",
+      tone: config.tone,
+      fields: [
+        ...(action === "suspend" ? [suspensionDaysField()] : []),
+        reasonField(config.reasonLabel, { name: "note" }),
+      ],
+      action: async ({ suspensionDays, note }) => {
+        setBusy(`report-${report.report_id}-${status}-${action}`);
+        try {
+          await adminService.reviewReport(report.report_id, {
+            status,
+            action,
+            suspensionDays: action === "suspend" ? suspensionDays : undefined,
+            note,
+          });
+          refresh();
+        } catch (err) {
+          throw new Error(apiErrorMessage(err, "Unable to review report."), { cause: err });
+        } finally {
+          setBusy("");
+        }
+      },
+    });
+    return Boolean(saved);
   };
 
   const openUser = async (
@@ -673,69 +765,67 @@ export default function Admin() {
     }
   };
 
-  const deleteQuestion = async (questionId) => {
-    if (
-      !window.confirm(
-        "Permanently delete this question? This cannot be undone.",
-      )
-    )
-      return;
-    const confirmation = window.prompt("Type PERMANENTLY DELETE to confirm:");
-    if (confirmation !== "PERMANENTLY DELETE") {
-      setError("Permanent deletion was cancelled.");
-      return;
-    }
-    const note = window.prompt("Reason for permanent deletion:");
-    if (!note?.trim()) {
-      setError("Permanent deletion reason is required.");
-      return;
-    }
-    try {
-      setBusy(`question-delete-${questionId}`);
-      setError("");
-      await adminService.deleteQuestion(questionId, {
-        confirmation,
-        note: note.trim(),
-      });
-      refresh();
-    } catch (err) {
-      setError(err.message || "Unable to permanently delete question.");
-    } finally {
-      setBusy("");
-    }
+  // Permanent deletion: a danger dialog that needs the exact phrase the server
+  // checks and a reason for the audit log.
+  const permanentlyDelete = async (kind, id, remove) => {
+    setError("");
+    await askDialog({
+      title: `Permanently delete this ${kind}?`,
+      message: (
+        <>
+          <p>
+            <strong>This cannot be undone.</strong> The {kind} will be deleted
+            from the database, not just hidden.
+          </p>
+        </>
+      ),
+      confirmLabel: `Permanently delete ${kind}`,
+      busyLabel: "Deleting...",
+      tone: "danger",
+      fields: [
+        {
+          name: "confirmation",
+          label: `Type ${PERMANENT_DELETE_PHRASE} to confirm`,
+          type: "text",
+          confirmPhrase: PERMANENT_DELETE_PHRASE,
+        },
+        reasonField("Reason for permanent deletion", { name: "note" }),
+      ],
+      action: async ({ confirmation, note }) => {
+        setBusy(`${kind}-delete-${id}`);
+        try {
+          await remove(id, { confirmation, note });
+          refresh();
+        } catch (err) {
+          throw new Error(apiErrorMessage(err, `Unable to permanently delete ${kind}.`), { cause: err });
+        } finally {
+          setBusy("");
+        }
+      },
+    });
   };
 
-  const deleteAnswer = async (answerId) => {
-    if (
-      !window.confirm("Permanently delete this answer? This cannot be undone.")
-    )
-      return;
-    const confirmation = window.prompt("Type PERMANENTLY DELETE to confirm:");
-    if (confirmation !== "PERMANENTLY DELETE") {
-      setError("Permanent deletion was cancelled.");
-      return;
-    }
-    const note = window.prompt("Reason for permanent deletion:");
-    if (!note?.trim()) {
-      setError("Permanent deletion reason is required.");
-      return;
-    }
-    try {
-      setBusy(`answer-delete-${answerId}`);
-      setError("");
-      await adminService.deleteAnswer(answerId, {
-        confirmation,
-        note: note.trim(),
-      });
-      refresh();
-    } catch (err) {
-      setError(err.message || "Unable to permanently delete answer.");
-    } finally {
-      setBusy("");
-    }
-  };
+  const deleteQuestion = (questionId) =>
+    permanentlyDelete("question", questionId, (id, body) =>
+      adminService.deleteQuestion(id, body),
+    );
+
+  const deleteAnswer = (answerId) =>
+    permanentlyDelete("answer", answerId, (id, body) =>
+      adminService.deleteAnswer(id, body),
+    );
 
   const counts = overview?.counts || {};
+  const overviewLoading =
+    overviewState.status === "loading" || overviewState.refreshing;
+  // A placeholder bar until the first values arrive; afterwards the last
+  // values stay on screen while a refresh runs.
+  const metricValue = (value) =>
+    overview ? (
+      value
+    ) : (
+      <span className={styles.metricSkeleton} aria-hidden="true" />
+    );
 
   // The buttons for one report, shared by the list and the report dialog so
   // both follow the same rules. A decision closes the dialog when it
@@ -850,7 +940,32 @@ export default function Admin() {
       )}
 
       {(isAdmin || isModerator) && (
-        <section className={styles.metrics} aria-label="Platform statistics">
+        <section
+          className={styles.metrics}
+          aria-label="Platform statistics"
+          aria-busy={overviewLoading}
+        >
+          <p className={styles.srOnly} role="status">
+            {overviewLoading ? "Loading platform statistics…" : ""}
+          </p>
+          {overviewState.error && (
+            <div className={styles.metricsError} role="alert">
+              <p>
+                {overviewState.error}
+                {overview ? " Showing the last loaded values." : ""}
+              </p>
+              <button
+                type="button"
+                className={styles.smallButton}
+                onClick={loadOverview}
+                disabled={overviewLoading}
+              >
+                {overviewLoading ? "Retrying…" : "Retry"}
+              </button>
+            </div>
+          )}
+          {overviewState.status !== "error" && (
+          <>
           {isAdmin && (
             <>
               <button
@@ -862,7 +977,7 @@ export default function Admin() {
               >
                 <Users size={20} />
                 <span>Users</span>
-                <strong>{overview ? (counts.userCount ?? 0) : "—"}</strong>
+                <strong>{metricValue(counts.userCount ?? 0)}</strong>
               </button>
               <button
                 type="button"
@@ -874,7 +989,7 @@ export default function Admin() {
                 <Activity size={20} />
                 <span>Active users</span>
                 <strong>
-                  {overview ? (counts.activeUserCount ?? 0) : "—"}
+                  {metricValue(counts.activeUserCount ?? 0)}
                 </strong>
               </button>
               <button
@@ -887,7 +1002,7 @@ export default function Admin() {
                 <Activity size={20} />
                 <span>Suspended</span>
                 <strong>
-                  {overview ? (counts.suspendedUserCount ?? 0) : "—"}
+                  {metricValue(counts.suspendedUserCount ?? 0)}
                 </strong>
               </button>
               <button
@@ -900,7 +1015,7 @@ export default function Admin() {
                 <Activity size={20} />
                 <span>Banned</span>
                 <strong>
-                  {overview ? (counts.bannedUserCount ?? 0) : "—"}
+                  {metricValue(counts.bannedUserCount ?? 0)}
                 </strong>
               </button>
               <button
@@ -912,7 +1027,7 @@ export default function Admin() {
               >
                 <ShieldCheck size={20} />
                 <span>Moderators</span>
-                <strong>{overview ? (counts.moderatorCount ?? 0) : "—"}</strong>
+                <strong>{metricValue(counts.moderatorCount ?? 0)}</strong>
               </button>
               <button
                 type="button"
@@ -921,7 +1036,7 @@ export default function Admin() {
               >
                 <Library size={20} />
                 <span>Documents</span>
-                <strong>{overview ? (counts.documentCount ?? 0) : "—"}</strong>
+                <strong>{metricValue(counts.documentCount ?? 0)}</strong>
               </button>
             </>
           )}
@@ -932,7 +1047,7 @@ export default function Admin() {
           >
             <MessageSquare size={20} />
             <span>Questions</span>
-            <strong>{overview ? (counts.questionCount ?? 0) : "—"}</strong>
+            <strong>{metricValue(counts.questionCount ?? 0)}</strong>
           </button>
           <button
             type="button"
@@ -941,7 +1056,7 @@ export default function Admin() {
           >
             <MessageSquare size={20} />
             <span>Answers</span>
-            <strong>{overview ? (counts.answerCount ?? 0) : "—"}</strong>
+            <strong>{metricValue(counts.answerCount ?? 0)}</strong>
           </button>
           <button
             type="button"
@@ -959,9 +1074,7 @@ export default function Admin() {
                   : undefined
               }
             >
-              {overview
-                ? (counts.openReportCount ?? counts.pendingReportCount ?? 0)
-                : "—"}
+              {metricValue(counts.openReportCount ?? counts.pendingReportCount ?? 0)}
             </strong>
           </button>
           <button
@@ -974,9 +1087,11 @@ export default function Admin() {
             <AlertTriangle size={20} />
             <span>Resolved reports</span>
             <strong>
-              {overview ? (counts.resolvedReportCount ?? 0) : "—"}
+              {metricValue(counts.resolvedReportCount ?? 0)}
             </strong>
           </button>
+          </>
+          )}
         </section>
       )}
 
@@ -2052,6 +2167,7 @@ export default function Admin() {
           </section>
         </div>
       )}
+      {dialog}
     </main>
   );
 }

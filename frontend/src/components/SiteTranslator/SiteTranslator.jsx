@@ -255,11 +255,14 @@ export default function SiteTranslator() {
     if (event.target.closest('button, select')) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const panel = event.currentTarget.parentElement;
+    // Start from where the panel is drawn now; its default spot depends on CSS
+    // (it sits higher on pages with the AI Assistant launcher).
+    const rect = panel.getBoundingClientRect();
     dragStart.current = {
       pointerX: event.clientX,
       pointerY: event.clientY,
-      x: positionRef.current?.x ?? window.innerWidth - 16 - panel.offsetWidth,
-      y: positionRef.current?.y ?? window.innerHeight - 16 - panel.offsetHeight,
+      x: positionRef.current?.x ?? rect.left,
+      y: positionRef.current?.y ?? rect.top,
     };
   }
 

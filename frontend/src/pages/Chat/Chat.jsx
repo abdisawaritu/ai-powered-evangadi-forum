@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { chatService } from "../../services/chat/chat.service.js";
 import RagAnswerBody from "../../components/RagAnswerBody/RagAnswerBody.jsx";
+import useActionDialog from "../../components/ActionDialog/useActionDialog.jsx";
 import {
   MAX_MESSAGES_SHOWN,
   isCurrentConversation,
@@ -81,6 +82,7 @@ export default function Chat() {
   const loadRef = useRef(0);
   const sessionsRequestRef = useRef(0);
   const localIdRef = useRef(0);
+  const [dialog, askDialog] = useActionDialog();
 
   /** Loads the history list. `silent` refreshes in the background. */
   const loadSessions = async ({ silent = false } = {}) => {
@@ -239,19 +241,31 @@ export default function Chat() {
   const deleteSession = async () => {
     const id = activeSessionId;
     if (!id) return;
-    if (!window.confirm("Delete this conversation permanently?")) return;
 
     const token = conversationRef.current;
     setError("");
-    try {
-      await chatService.deleteSession(id);
-    } catch (err) {
-      // 404 means it is already gone, which is what was asked for.
-      if (err.status !== 404) {
-        setError(err.message);
-        return;
-      }
-    }
+    const confirmed = await askDialog({
+      title: "Delete this conversation?",
+      message:
+        "This conversation and all of its messages will be deleted permanently. This cannot be undone.",
+      confirmLabel: "Delete conversation",
+      busyLabel: "Deleting...",
+      tone: "danger",
+      action: async () => {
+        try {
+          await chatService.deleteSession(id);
+        } catch (err) {
+          // 404 means it is already gone, which is what was asked for.
+          if (err.status !== 404) {
+            throw new Error(
+              err.message || "Unable to delete this conversation.",
+              { cause: err },
+            );
+          }
+        }
+      },
+    });
+    if (!confirmed) return;
     setSessions((rows) => removeSession(rows, id));
     if (isCurrentConversation(token, conversationRef.current)) {
       resetConversation();
@@ -320,7 +334,10 @@ export default function Chat() {
     !sessions.some((session) => session.session_id === activeSessionId);
 
   return (
-    <div className={styles.widget}>
+    <div
+      className={`${styles.widget} ${isOpen ? styles.widgetOpen : ""}`}
+      data-chat-widget
+    >
       {/* Always present, so replies are announced even while minimized. */}
       <div
         className={styles.srOnly}
@@ -541,8 +558,10 @@ export default function Chat() {
         aria-expanded={isOpen}
         title="Evangadi AI Assistant"
       >
-        <Bot size={22} />
+        <Bot size={22} aria-hidden="true" />
+        <span className={styles.launcherLabel}>Evangadi AI Assistant</span>
       </button>
+      {dialog}
     </div>
   );
 }

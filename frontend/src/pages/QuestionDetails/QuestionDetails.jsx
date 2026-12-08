@@ -13,7 +13,12 @@ import {
   Flag,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { isAuthoredByUser } from "../../lib/utils";
 import Pagination from "../../components/Pagination/Pagination.jsx";
@@ -34,6 +39,38 @@ import {
 import { reportService } from "../../services/report/report.service.js";
 import styles from "./QuestionDetails.module.css";
 import TranslatePost from "../../components/TranslatePost/TranslatePost.jsx";
+import useActionDialog from "../../components/ActionDialog/useActionDialog.jsx";
+
+// The reasons the report API accepts, with the wording shown to people.
+const REPORT_REASONS = [
+  { value: "spam", label: "Spam" },
+  { value: "harassment", label: "Harassment" },
+  { value: "inappropriate", label: "Inappropriate content" },
+  { value: "incorrect", label: "Incorrect information" },
+  { value: "duplicate", label: "Duplicate" },
+  { value: "other", label: "Other" },
+];
+const REPORT_DETAILS_MAX_LENGTH = 1000;
+
+// A success or error note shown next to the part of the page it is about.
+function ActionStatus({ status }) {
+  if (!status?.text) return null;
+  return status.tone === "error" ? (
+    <p
+      className={`${styles.questionDetails__formError} ${styles.questionDetails__actionStatus}`}
+      role="alert"
+    >
+      {status.text}
+    </p>
+  ) : (
+    <p
+      className={`${styles.questionDetails__successMessage} ${styles.questionDetails__actionStatus}`}
+      role="status"
+    >
+      {status.text}
+    </p>
+  );
+}
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
 const ANSWER_MIN_LENGTH = 20;
@@ -142,7 +179,12 @@ function QuestionDetailsContent({ questionHash }) {
   const [answerFitState, setAnswerFitState] = useState(null);
   const [isCopying, setIsCopying] = useState(false);
   const [copyError, setCopyError] = useState("");
-  const [reportMessage, setReportMessage] = useState("");
+  // Kept apart so a note about the question is shown with the question and a
+  // note about an answer is shown with the answers.
+  const [questionStatus, setQuestionStatus] = useState(null);
+  const [answersStatus, setAnswersStatus] = useState(null);
+  const [dialog, askDialog] = useActionDialog();
+  const navigate = useNavigate();
   const [isEditingQuestion, setIsEditingQuestion] = useState(false);
   const [editQuestionTitle, setEditQuestionTitle] = useState("");
   const [editQuestionContent, setEditQuestionContent] = useState("");
@@ -428,37 +470,52 @@ function QuestionDetailsContent({ questionHash }) {
   }
 
   async function handleReport(targetType, targetId) {
-    const reason = window.prompt(
-      "Report reason (spam, harassment, inappropriate, incorrect, duplicate, other):",
-      "inappropriate",
-    );
-    if (!reason) return;
-
-    const normalizedReason = reason.trim().toLowerCase();
-    const validReasons = [
-      "spam",
-      "harassment",
-      "inappropriate",
-      "incorrect",
-      "duplicate",
-      "other",
-    ];
-    if (!validReasons.includes(normalizedReason)) {
-      setReportMessage("Please choose a valid report reason.");
-      return;
-    }
-
-    const description = window.prompt("Optional details:", "") || "";
-    try {
-      await reportService.create({
-        targetType,
-        targetId,
-        reason: normalizedReason,
-        description,
-      });
-      setReportMessage("Report submitted for review.");
-    } catch (error) {
-      setReportMessage(getErrorMessage(error, "Unable to submit report."));
+    const setStatus =
+      targetType === "question" ? setQuestionStatus : setAnswersStatus;
+    setStatus(null);
+    const submitted = await askDialog({
+      title:
+        targetType === "question"
+          ? "Report this question"
+          : "Report this answer",
+      message:
+        "Moderators will review your report and decide whether any action is needed.",
+      confirmLabel: "Submit report",
+      busyLabel: "Submitting...",
+      fields: [
+        {
+          name: "reason",
+          label: "Reason",
+          type: "select",
+          required: true,
+          placeholder: "Choose a reason",
+          options: REPORT_REASONS,
+        },
+        {
+          name: "description",
+          label: "Details",
+          type: "textarea",
+          maxLength: REPORT_DETAILS_MAX_LENGTH,
+          placeholder: "Anything that helps a moderator understand the problem",
+        },
+      ],
+      action: async ({ reason, description = "" }) => {
+        try {
+          await reportService.create({
+            targetType,
+            targetId,
+            reason,
+            description,
+          });
+        } catch (error) {
+          throw new Error(getErrorMessage(error, "Unable to submit report."), {
+            cause: error,
+          });
+        }
+      },
+    });
+    if (submitted) {
+      setStatus({ tone: "success", text: "Report submitted for review." });
     }
   }
 
@@ -477,60 +534,89 @@ function QuestionDetailsContent({ questionHash }) {
         },
       }));
       setIsEditingQuestion(false);
-      setReportMessage("Question updated successfully.");
+      setQuestionStatus({
+        tone: "success",
+        text: "Question updated successfully.",
+      });
     } catch (error) {
-      setReportMessage(getErrorMessage(error, "Unable to update question."));
+      setQuestionStatus({
+        tone: "error",
+        text: getErrorMessage(error, "Unable to update question."),
+      });
     }
   }
 
   async function deleteOwnQuestion() {
-    if (
-      !window.confirm(
-        "Delete this question? It will be hidden from the forum, but existing answers will be preserved for discussion history.",
-      )
-    )
-      return;
-    try {
-      await questionService.deleteQuestion(questionHash);
-      setReportMessage("Question deleted successfully.");
-      window.setTimeout(() => {
-        window.location.assign("/my-questions");
-      }, 300);
-    } catch (error) {
-      setReportMessage(getErrorMessage(error, "Unable to delete question."));
+    setQuestionStatus(null);
+    const deleted = await askDialog({
+      title: "Delete this question?",
+      message:
+        "It will be hidden from the forum, but existing answers will be preserved for discussion history.",
+      confirmLabel: "Delete question",
+      busyLabel: "Deleting...",
+      tone: "danger",
+      action: async () => {
+        try {
+          await questionService.deleteQuestion(questionHash);
+        } catch (error) {
+          throw new Error(
+            getErrorMessage(error, "Unable to delete question."),
+            { cause: error },
+          );
+        }
+      },
+    });
+    if (deleted) {
+      // In-app navigation; the deleted question's page is replaced in history.
+      navigate("/my-questions", { replace: true });
     }
   }
 
   async function saveAnswerEdit(answerId) {
+    // The server trims answers, so send and show the same trimmed text.
+    const content = editAnswerContent.trim();
+    setAnswersStatus(null);
     try {
-      await answerService.updateAnswer(answerId, editAnswerContent);
+      await answerService.updateAnswer(answerId, content);
       setRequestState((current) => ({
         ...current,
         answers: current.answers.map((answer) =>
-          answer.id === answerId
-            ? { ...answer, content: editAnswerContent }
-            : answer,
+          answer.id === answerId ? { ...answer, content } : answer,
         ),
       }));
       setEditingAnswerId(null);
       setEditAnswerContent("");
-      setReportMessage("Answer updated successfully.");
+      setAnswersStatus({
+        tone: "success",
+        text: "Answer updated successfully.",
+      });
     } catch (error) {
-      setReportMessage(getErrorMessage(error, "Unable to update answer."));
+      setAnswersStatus({
+        tone: "error",
+        text: getErrorMessage(error, "Unable to update answer."),
+      });
     }
   }
 
   async function deleteOwnAnswer(answerId) {
-    if (
-      !window.confirm("Delete this answer? It will be hidden from the forum.")
-    )
-      return;
-    try {
-      await answerService.deleteAnswer(answerId);
-    } catch (error) {
-      setReportMessage(getErrorMessage(error, "Unable to delete answer."));
-      return;
-    }
+    setAnswersStatus(null);
+    const deleted = await askDialog({
+      title: "Delete this answer?",
+      message: "It will be hidden from the forum.",
+      confirmLabel: "Delete answer",
+      busyLabel: "Deleting...",
+      tone: "danger",
+      action: async () => {
+        try {
+          await answerService.deleteAnswer(answerId);
+        } catch (error) {
+          throw new Error(getErrorMessage(error, "Unable to delete answer."), {
+            cause: error,
+          });
+        }
+      },
+    });
+    if (!deleted) return;
 
     // The answer is gone on the server, so remove it here straight away. If
     // the list cannot be read again afterwards, the screen is still correct.
@@ -553,7 +639,7 @@ function QuestionDetailsContent({ questionHash }) {
           }
         : current,
     );
-    setReportMessage("Answer deleted successfully.");
+    setAnswersStatus({ tone: "success", text: "Answer deleted successfully." });
 
     // Then read the page again; if it is now past the end, step back one page.
     const answersAfterDelete = Math.max(
@@ -742,6 +828,7 @@ function QuestionDetailsContent({ questionHash }) {
                 {copyError}
               </span>
             )}
+            <ActionStatus status={questionStatus} />
           </footer>
         </article>
 
@@ -807,6 +894,7 @@ function QuestionDetailsContent({ questionHash }) {
         <h2 className={styles.questionDetails__sectionTitle} id="answers-title">
           Community Answers ({answerCount})
         </h2>
+        <ActionStatus status={answersStatus} />
         {answers.length === 0 ? (
           <div className={styles.questionDetails__emptyAnswers} role="status">
             <MessageSquare size={28} aria-hidden />
@@ -1113,11 +1201,7 @@ function QuestionDetailsContent({ questionHash }) {
         )}
       </section>
 
-      {reportMessage && (
-        <span role="status" className={styles.questionDetails__copyError}>
-          {reportMessage}
-        </span>
-      )}
+      {dialog}
     </div>
   );
 }

@@ -58,6 +58,8 @@ const fakeExecute = async (rawSql, params = []) => {
 
   if (sql.startsWith("SELECT user_id, first_name, last_name, role, account_status, email_verified_at, avatar_url, bio, created_at FROM users"))
     return [user ? [{ ...user }] : []];
+  if (sql === "SELECT COUNT(*) AS total FROM users WHERE avatar_url = ?")
+    return [[{ total: [...users.values()].filter((row) => row.avatar_url === params[0]).length }]];
   if (sql.startsWith("SELECT avatar_url FROM users"))
     return [user ? [{ avatar_url: user.avatar_url }] : []];
   if (sql.startsWith("SELECT COUNT(*) AS total FROM questions")) return [[{ total: 2 }]];
@@ -304,6 +306,58 @@ test("removing the avatar clears it and deletes the file", async () => {
   assert.equal(users.get(USER).avatar_url, null);
   assert.deepEqual(storedAvatarFiles(), []);
   assert.equal((await call("GET", url, { auth: false })).status, 404);
+});
+
+test("switching from an uploaded avatar to an external URL deletes the old file", async () => {
+  const uploaded = await call("POST", "/api/profile/avatar", { form: uploadForm(PNG, "a.png", "image/png") });
+  const url = uploaded.json.profile.avatarUrl;
+  assert.equal(storedAvatarFiles().length, 1);
+
+  const res = await call("PATCH", "/api/profile", { body: { avatarUrl: "https://example.com/me.png" } });
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.json.profile.avatarUrl, "https://example.com/me.png");
+  assert.deepEqual(storedAvatarFiles(), []);
+  assert.equal((await call("GET", url, { auth: false })).status, 404);
+});
+
+test("clearing the avatar URL with null also deletes an uploaded file", async () => {
+  await call("POST", "/api/profile/avatar", { form: uploadForm(PNG, "a.png", "image/png") });
+  const res = await call("PATCH", "/api/profile", { body: { avatarUrl: null } });
+  assert.equal(res.status, 200, res.text);
+  assert.equal(users.get(USER).avatar_url, null);
+  assert.deepEqual(storedAvatarFiles(), []);
+});
+
+test("an uploaded file another account still uses is kept", async () => {
+  const uploaded = await call("POST", "/api/profile/avatar", { form: uploadForm(PNG, "a.png", "image/png") });
+  const url = uploaded.json.profile.avatarUrl;
+  users.set(8, { ...users.get(USER), user_id: 8, avatar_url: url });
+
+  const res = await call("PATCH", "/api/profile", { body: { avatarUrl: "https://example.com/me.png" } });
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(storedAvatarFiles(), [path.basename(url)]);
+  assert.equal((await call("GET", url, { auth: false })).status, 200);
+});
+
+test("removing a picture another account still uses keeps the file", async () => {
+  const uploaded = await call("POST", "/api/profile/avatar", { form: uploadForm(PNG, "a.png", "image/png") });
+  const url = uploaded.json.profile.avatarUrl;
+  users.set(8, { ...users.get(USER), user_id: 8, avatar_url: url });
+
+  const res = await call("DELETE", "/api/profile/avatar");
+  assert.equal(res.status, 200, res.text);
+  assert.equal(users.get(USER).avatar_url, null);
+  assert.deepEqual(storedAvatarFiles(), [path.basename(url)]);
+});
+
+test("profile updates that leave the avatar alone do not touch its file", async () => {
+  await call("POST", "/api/profile/avatar", { form: uploadForm(PNG, "a.png", "image/png") });
+  const before = storedAvatarFiles();
+  statements = [];
+  const res = await call("PATCH", "/api/profile", { body: { bio: "Hello" } });
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(storedAvatarFiles(), before);
+  assert.ok(!statements.some((sql) => sql.includes("COUNT(*) AS total FROM users")));
 });
 
 // ---------------------------------------------------------------------------
