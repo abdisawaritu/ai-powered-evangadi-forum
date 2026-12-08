@@ -14,6 +14,7 @@ import {
   deleteAdminQuestionService,
   deleteAdminAnswerService,
   getAdminUserDetailService,
+  releaseAdminReportClaimService,
 } from "../service/admin.service.js";
 
 const listOptions = (req) => ({
@@ -154,6 +155,19 @@ export const resolveAdminReportController = async (req, res, next) => {
       action: req.body.action,
       note: req.body.note,
       suspensionDays: req.body.suspensionDays,
+      actorId: req.user.id,
+    });
+    res.status(StatusCodes.OK).json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const releaseAdminReportClaimController = async (req, res, next) => {
+  try {
+    const data = await releaseAdminReportClaimService({
+      reportId: req.params.reportId,
+      note: req.body?.note,
       actorId: req.user.id,
     });
     res.status(StatusCodes.OK).json({ success: true, data });

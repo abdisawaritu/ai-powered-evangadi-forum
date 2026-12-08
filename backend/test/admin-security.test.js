@@ -73,7 +73,39 @@ const userReport = (targetId) => ({
   status: "pending",
   target_type: "user",
   target_id: targetId,
+  under_review_by: null,
 });
+
+// Applies the report status changes the service makes, with the same
+// conditions as the SQL (WHERE status ...), and reports affectedRows.
+const applyReportWrite = (sql, params) => {
+  if (sql.startsWith("UPDATE reports SET status='under_review'")) {
+    const [actorId, id] = params;
+    const report = reports.get(id);
+    if (!report || report.status !== "pending") return 0;
+    Object.assign(report, { status: "under_review", under_review_by: actorId });
+    return 1;
+  }
+  if (sql.startsWith("UPDATE reports SET status='pending'")) {
+    const report = reports.get(params[0]);
+    if (!report || report.status !== "under_review") return 0;
+    Object.assign(report, { status: "pending", under_review_by: null });
+    return 1;
+  }
+  if (sql.startsWith("UPDATE reports SET status=?")) {
+    const [status, resolvedBy, , , id] = params;
+    const report = reports.get(id);
+    if (!report || !["pending", "under_review"].includes(report.status))
+      return 0;
+    Object.assign(report, {
+      status,
+      resolved_by: resolvedBy,
+      under_review_by: null,
+    });
+    return 1;
+  }
+  return null;
+};
 
 const fakeExecute = async (rawSql, params = []) => {
   const sql = rawSql.replace(/\s+/g, " ").trim();
@@ -89,6 +121,12 @@ const fakeExecute = async (rawSql, params = []) => {
         suspended_until: until,
       });
     }
+    const reportRows = applyReportWrite(sql, params);
+    if (reportRows !== null) {
+      // A write that matched no row changed nothing: keep it out of `writes`.
+      if (reportRows === 0) writes.pop();
+      return [{ insertId: 99, affectedRows: reportRows }];
+    }
     return [{ insertId: 99, affectedRows: 1 }];
   }
   const byId = () => (users.has(params[0]) ? [users.get(params[0])] : []);
@@ -100,6 +138,9 @@ const fakeExecute = async (rawSql, params = []) => {
     ) ||
     sql.startsWith("SELECT role, account_status FROM users") ||
     sql.startsWith("SELECT user_id, role, account_status FROM users") ||
+    sql.startsWith(
+      "SELECT user_id, role, account_status, first_name, last_name FROM users",
+    ) ||
     sql.startsWith("SELECT user_id, first_name, last_name, email, role")
   ) {
     return [byId()];
@@ -168,6 +209,7 @@ const fakeExecute = async (rawSql, params = []) => {
   }
   if (sql.includes("COUNT(*) AS total FROM reports r")) {
     return [[{ total: 1 }]];
+  }
   if (sql.startsWith("SELECT question_id, user_id FROM questions")) {
     const row = questions.get(params[0]);
     return [row ? [row] : []];
@@ -176,6 +218,39 @@ const fakeExecute = async (rawSql, params = []) => {
     const row = answers.get(params[0]);
     return [row ? [row] : []];
   }
+  // User detail totals.
+  if (sql.startsWith("SELECT COUNT(*) AS total FROM questions WHERE user_id=?")) {
+    const total = [...questions.values()].filter(
+      (q) => q.user_id === params[0],
+    ).length;
+    return [[{ total }]];
+  }
+  if (sql.startsWith("SELECT COUNT(*) AS total FROM answers a WHERE a.user_id=?")) {
+    const total = [...answers.values()].filter(
+      (a) => a.user_id === params[0],
+    ).length;
+    return [[{ total }]];
+  }
+  // Overview counts and lists.
+  const statusCount = sql.match(
+    /^SELECT COUNT\(\*\) AS total FROM reports WHERE status='(\w+)'$/,
+  );
+  if (statusCount) {
+    const total = [...reports.values()].filter(
+      (r) => r.status === statusCount[1],
+    ).length;
+    return [[{ total }]];
+  }
+  if (/^SELECT COUNT\(\*\) AS total FROM (questions|answers|documents|users)\b/.test(sql)) {
+    return [[{ total: 7 }]];
+  }
+  if (
+    sql.startsWith("SELECT q.question_id, q.title, COUNT(r.report_id)") ||
+    sql.startsWith("SELECT user_id, first_name, last_name, account_status")
+  ) {
+    return [[]];
+  }
+  if (sql.startsWith("SELECT r.*, reporter.first_name")) return [[]];
   throw new Error(`Unexpected SQL in test: ${sql}`);
 };
 
@@ -665,4 +740,274 @@ test("profile reporting still prevents reporting yourself but permits another pr
     body: { targetType: "user", targetId: MODERATOR, reason: "harassment" },
   });
   assert.equal(otherProfile.status, 201);
+});
+
+// ---------------------------------------------------------------------------
+// 5. Report claims: explicit start, release, administrator override, audit
+// ---------------------------------------------------------------------------
+
+const SECOND_MODERATOR = 5;
+
+const claim = (actorId) =>
+  request("PATCH", "/admin/reports/1/review", {
+    token: tokenFor(actorId),
+    body: { status: "under_review", action: "none" },
+  });
+
+const release = (actorId) =>
+  request("PATCH", "/admin/reports/1/release", {
+    token: tokenFor(actorId),
+    body: {},
+  });
+
+const auditWrites = () =>
+  writes
+    .filter((w) => w.sql.startsWith("INSERT INTO moderation_audit_logs"))
+    .map((w) => ({
+      actorId: w.params[0],
+      targetType: w.params[1],
+      targetId: w.params[2],
+      actionType: w.params[3],
+      metadata: JSON.parse(w.params[5]),
+    }));
+
+const withSecondModerator = () =>
+  users.set(SECOND_MODERATOR, account(SECOND_MODERATOR, "moderator"));
+
+test("listing reports never claims them; claiming is an explicit, audited action", async () => {
+  reports.set(1, userReport(USER));
+  const list = await request("GET", "/admin/reports?status=open", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(list.status, 200);
+  assert.equal(reports.get(1).status, "pending");
+  assert.deepEqual(writes, []);
+
+  const res = await claim(MODERATOR);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.underReviewBy, MODERATOR);
+  assert.equal(reports.get(1).status, "under_review");
+  assert.equal(reports.get(1).under_review_by, MODERATOR);
+  const [audit] = auditWrites();
+  assert.equal(audit.actionType, "report_claimed");
+  assert.equal(audit.actorId, MODERATOR);
+  assert.equal(audit.targetType, "user");
+  assert.equal(audit.targetId, USER);
+  assert.equal(audit.metadata.reportId, 1);
+  assert.equal(audit.metadata.newValue, "under_review");
+});
+
+test("a claimed report cannot be claimed again", async () => {
+  withSecondModerator();
+  reports.set(1, userReport(USER));
+  assert.equal((await claim(MODERATOR)).status, 200);
+  writes = [];
+  const second = await claim(SECOND_MODERATOR);
+  assert.equal(second.status, 409);
+  assert.deepEqual(writes, []);
+});
+
+test("the reviewer can release their own claim, with an audit entry", async () => {
+  reports.set(1, userReport(USER));
+  await claim(MODERATOR);
+  writes = [];
+  const res = await release(MODERATOR);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.override, false);
+  assert.equal(reports.get(1).status, "pending");
+  assert.equal(reports.get(1).under_review_by, null);
+  const [audit] = auditWrites();
+  assert.equal(audit.actionType, "report_released");
+  assert.equal(audit.metadata.override, false);
+  assert.equal(audit.metadata.releasedClaimOf, MODERATOR);
+});
+
+test("another moderator cannot release or decide someone else's claim", async () => {
+  withSecondModerator();
+  reports.set(1, userReport(USER));
+  await claim(MODERATOR);
+  writes = [];
+
+  const releaseRes = await release(SECOND_MODERATOR);
+  assert.equal(releaseRes.status, 403);
+  const dismiss = await request("PATCH", "/admin/reports/1/review", {
+    token: tokenFor(SECOND_MODERATOR),
+    body: { status: "dismissed", action: "none" },
+  });
+  assert.equal(dismiss.status, 409);
+  assert.deepEqual(writes, []);
+  assert.equal(reports.get(1).under_review_by, MODERATOR);
+});
+
+test("an administrator can override a claim by releasing or deciding it", async () => {
+  reports.set(1, userReport(USER));
+  await claim(MODERATOR);
+  writes = [];
+  const releaseRes = await release(ADMIN);
+  assert.equal(releaseRes.status, 200);
+  assert.equal(releaseRes.body.data.override, true);
+  const [releaseAudit] = auditWrites();
+  assert.equal(releaseAudit.actorId, ADMIN);
+  assert.equal(releaseAudit.metadata.override, true);
+  assert.equal(releaseAudit.metadata.releasedClaimOf, MODERATOR);
+
+  await claim(MODERATOR);
+  writes = [];
+  const dismiss = await request("PATCH", "/admin/reports/1/review", {
+    token: tokenFor(ADMIN),
+    body: { status: "dismissed", action: "none" },
+  });
+  assert.equal(dismiss.status, 200);
+  assert.equal(reports.get(1).status, "dismissed");
+  const [decisionAudit] = auditWrites();
+  assert.equal(decisionAudit.actionType, "report_dismissed");
+  assert.equal(decisionAudit.metadata.overriddenClaimBy, MODERATOR);
+});
+
+test("an inactive administrator cannot override a claim", async () => {
+  reports.set(1, userReport(USER));
+  await claim(MODERATOR);
+  users.get(OTHER_ADMIN).account_status = "suspended";
+  const { releaseAdminReportClaimService } = await import(
+    "../src/api/admin/service/admin.service.js"
+  );
+  await assert.rejects(
+    releaseAdminReportClaimService({ reportId: 1, actorId: OTHER_ADMIN }),
+    ForbiddenError,
+  );
+  assert.equal(reports.get(1).under_review_by, MODERATOR);
+});
+
+test("releasing a report that is not under review is a conflict", async () => {
+  reports.set(1, userReport(USER));
+  const res = await release(MODERATOR);
+  assert.equal(res.status, 409);
+  assert.deepEqual(writes, []);
+});
+
+test("a regular user cannot claim or release reports", async () => {
+  reports.set(1, userReport(USER));
+  assert.equal((await claim(USER)).status, 403);
+  assert.equal((await release(USER)).status, 403);
+  assert.deepEqual(writes, []);
+});
+
+test("the open report filter covers pending and under-review reports", async () => {
+  const res = await request("GET", "/admin/reports?status=open", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(res.status, 200);
+  const listSql = queries.find((sql) => sql.startsWith("SELECT r.*"));
+  assert.match(listSql, /r\.status IN \('pending','under_review'\)/);
+
+  const invalid = await request("GET", "/admin/reports?status=everything", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(invalid.status, 400);
+});
+
+// ---------------------------------------------------------------------------
+// 6. Overview: open report count, administrator-only figures
+// ---------------------------------------------------------------------------
+
+test("overview counts open reports and keeps administrator figures from moderators", async () => {
+  reports = new Map([
+    [1, { ...userReport(USER), report_id: 1 }],
+    [2, { ...userReport(USER), report_id: 2, status: "under_review" }],
+    [3, { ...userReport(USER), report_id: 3, status: "resolved" }],
+  ]);
+  const asModerator = await request("GET", "/admin/overview", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(asModerator.status, 200);
+  const modCounts = asModerator.body.data.counts;
+  assert.equal(modCounts.pendingReportCount, 1);
+  assert.equal(modCounts.underReviewReportCount, 1);
+  assert.equal(modCounts.openReportCount, 2);
+  for (const adminOnly of [
+    "documentCount",
+    "userCount",
+    "activeUserCount",
+    "suspendedUserCount",
+    "bannedUserCount",
+    "adminCount",
+    "moderatorCount",
+  ]) {
+    assert.ok(!(adminOnly in modCounts), adminOnly);
+  }
+  assert.ok(!("recentUsers" in asModerator.body.data));
+  assert.ok(!("latestSuspensions" in asModerator.body.data));
+
+  const asAdmin = await request("GET", "/admin/overview", {
+    token: tokenFor(ADMIN),
+  });
+  assert.equal(asAdmin.status, 200);
+  assert.equal(asAdmin.body.data.counts.documentCount, 7);
+  assert.equal(asAdmin.body.data.counts.userCount, 7);
+  assert.ok(Array.isArray(asAdmin.body.data.recentUsers));
+});
+
+// ---------------------------------------------------------------------------
+// 7. User history, permanent deletion and restoration audit details
+// ---------------------------------------------------------------------------
+
+test("user history includes role changes and reports content totals", async () => {
+  const res = await request(
+    "GET",
+    `/admin/users/${USER}?historyFilter=account`,
+    { token: tokenFor(ADMIN) },
+  );
+  assert.equal(res.status, 200);
+  const historySql = queries.find((sql) =>
+    sql.startsWith("SELECT COUNT(*) AS total FROM moderation_audit_logs l"),
+  );
+  assert.match(historySql, /l\.target_type IN \('user','role'\) AND l\.target_id=\?/);
+  assert.equal(res.body.data.questionTotal, 1);
+  assert.equal(res.body.data.answerTotal, 1);
+  assert.equal(res.body.data.contentLimit, 50);
+
+  const roleOnly = await request(
+    "GET",
+    `/admin/users/${USER}?historyFilter=role`,
+    { token: tokenFor(ADMIN) },
+  );
+  assert.equal(roleOnly.status, 200);
+});
+
+test("permanent deletion records the previous moderation state", async () => {
+  const res = await request("DELETE", "/admin/answers/5", {
+    token: tokenFor(ADMIN),
+    body: { confirmation: "PERMANENTLY DELETE", note: "Spam" },
+  });
+  assert.equal(res.status, 200);
+  const [audit] = auditWrites();
+  assert.equal(audit.actionType, "answer_permanently_deleted");
+  assert.equal(audit.metadata.previousValue, "visible");
+  assert.equal(audit.metadata.previousIsDeleted, false);
+  assert.ok(writes.some((w) => w.sql.startsWith("DELETE FROM answers")));
+});
+
+test("moderators cannot permanently delete content", async () => {
+  const res = await request("DELETE", "/admin/answers/5", {
+    token: tokenFor(MODERATOR),
+    body: { confirmation: "PERMANENTLY DELETE", note: "Spam" },
+  });
+  assert.equal(res.status, 403);
+  assert.deepEqual(writes, []);
+});
+
+test("restoring an account keeps the reason in the audit log only", async () => {
+  users.get(USER).account_status = "suspended";
+  const res = await setAccountState(ADMIN, USER, {
+    state: "active",
+    reason: "Appeal accepted",
+  });
+  assert.equal(res.status, 200);
+  const update = writes.find((w) => w.sql.startsWith("UPDATE users"));
+  assert.deepEqual(update.params, ["active", null, null, USER]);
+  const insert = writes.find((w) =>
+    w.sql.startsWith("INSERT INTO moderation_audit_logs"),
+  );
+  assert.equal(insert.params[4], "Appeal accepted");
+  assert.equal(JSON.parse(insert.params[5]).reason, "Appeal accepted");
 });

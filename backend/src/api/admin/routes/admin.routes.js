@@ -11,6 +11,7 @@ import {
   positiveIdValidation,
   adminListValidation,
   reportReviewValidation,
+  reportReleaseValidation,
   reportListValidation,
   adminUserListValidation,
   permanentDeleteValidation,
@@ -32,6 +33,7 @@ import {
   deleteAdminQuestionController,
   deleteAdminAnswerController,
   getAdminUserDetailController,
+  releaseAdminReportClaimController,
 } from "../controller/admin.controller.js";
 
 const router = express.Router();
@@ -107,6 +109,14 @@ router.patch(
   authorizeModeratorOrAdmin,
   reportReviewValidation,
   resolveAdminReportController,
+);
+// Gives up a claim (status under_review back to pending). The service allows
+// the claiming reviewer, or an active administrator as an override.
+router.patch(
+  "/reports/:reportId/release",
+  authorizeModeratorOrAdmin,
+  reportReleaseValidation,
+  releaseAdminReportClaimController,
 );
 router.delete(
   "/questions/:questionId",

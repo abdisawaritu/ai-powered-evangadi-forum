@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ShieldCheck,
@@ -26,6 +26,17 @@ const TABS = [
 ];
 
 const NO_ROWS = [];
+
+// A user's detail always opens on the first page of every history list.
+const USER_DETAIL_DEFAULTS = {
+  filter: "all",
+  page: 1,
+  limit: DEFAULT_PAGE_SIZE,
+  reportPage: 1,
+  reportLimit: DEFAULT_PAGE_SIZE,
+};
+
+const fullName = (first, last) => `${first || ""} ${last || ""}`.trim();
 
 // Each tab reads one page at a time from the server, which also does the
 // searching, so a search covers every record and not just the page on screen.
@@ -64,7 +75,8 @@ export default function Admin() {
   });
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [reportStatus, setReportStatus] = useState("pending");
+  // "open" lists pending reports and reports someone is reviewing.
+  const [reportStatus, setReportStatus] = useState("open");
   const [reportType, setReportType] = useState("all");
   const [selectedReport, setSelectedReport] = useState(null);
   const [userRole, setUserRole] = useState("all");
@@ -78,6 +90,9 @@ export default function Admin() {
     useState(DEFAULT_PAGE_SIZE);
   const [auditAction, setAuditAction] = useState("all");
   const [auditTarget, setAuditTarget] = useState("all");
+  // Only the newest user-detail request may update the screen, so a slow
+  // answer for an earlier user (or page) never replaces a newer one.
+  const userRequestId = useRef(0);
 
   // Loading is derived: the rows on screen belong to another view until the
   // request for this tab, page and search has answered.
@@ -86,6 +101,15 @@ export default function Admin() {
   const rows = loading ? NO_ROWS : result.rows;
   const meta = loading ? null : result.meta;
   const loadError = loading ? "" : result.error;
+
+  // The open report dialog shows the freshest copy of its report: the row
+  // from the latest list when it is there, otherwise the copy kept on open.
+  // Claim and release patch both copies, so they always agree.
+  const listedReport =
+    selectedReport && activeTab === "reports"
+      ? rows.find((row) => row.report_id === selectedReport.report_id)
+      : undefined;
+  const currentReport = listedReport || selectedReport;
 
   const loadOverview = async () => {
     if (!isAdmin && !isModerator) return;
@@ -266,6 +290,13 @@ export default function Admin() {
         setError("Ban reason is required.");
         return;
       }
+    } else if (state === "active") {
+      // The reason is kept in the audit log with the restoration.
+      reason = window.prompt(
+        "Reason for restoring this account:",
+        "Account restored by administrator",
+      );
+      if (reason === null) return;
     }
     try {
       setBusy(`account-${row.user_id}-${state}`);
@@ -273,8 +304,7 @@ export default function Admin() {
       await adminService.updateUserAccountState(row.user_id, {
         state,
         suspensionDays: state === "suspended" ? suspensionDays : undefined,
-        reason:
-          state === "active" ? "Account restored by administrator" : reason,
+        reason: reason?.trim() || undefined,
       });
       refresh();
     } catch (err) {
@@ -314,7 +344,111 @@ export default function Admin() {
     }
   };
 
+  // Who may do what with a report, mirroring the server's rules: anyone may
+  // start reviewing a pending report; the reviewer decides or releases their
+  // own claim; an active administrator may override someone else's claim.
+  const reportAccess = (report) => {
+    const claimedByMe =
+      report.status === "under_review" &&
+      Number(report.under_review_by) === Number(user?.id);
+    const claimedByOther = report.status === "under_review" && !claimedByMe;
+    return {
+      claimedByMe,
+      claimedByOther,
+      canClaim: report.status === "pending",
+      canDecide:
+        report.status === "pending" ||
+        claimedByMe ||
+        (claimedByOther && isAdmin),
+      canRelease: claimedByMe || (claimedByOther && isAdmin),
+    };
+  };
+
+  const reviewerName = (report) =>
+    Number(report.under_review_by) === Number(user?.id)
+      ? "you"
+      : fullName(
+          report.under_reviewer_first_name,
+          report.under_reviewer_last_name,
+        ) || "another moderator";
+
+  // Applies a claim or release to the listed row and to the open dialog's copy.
+  const patchReport = (reportId, changes) => {
+    setResult((existing) => ({
+      ...existing,
+      rows: existing.rows.map((row) =>
+        row.report_id === reportId ? { ...row, ...changes } : row,
+      ),
+    }));
+    setSelectedReport((existing) =>
+      existing?.report_id === reportId ? { ...existing, ...changes } : existing,
+    );
+  };
+
+  const claimReport = async (report) => {
+    try {
+      setBusy(`report-${report.report_id}-claim`);
+      setError("");
+      const data = await adminService.reviewReport(report.report_id, {
+        status: "under_review",
+        action: "none",
+        note: "Review started from Admin page",
+      });
+      patchReport(report.report_id, {
+        status: "under_review",
+        under_review_by: data?.underReviewBy ?? user?.id,
+        under_reviewer_first_name: data?.underReviewerFirstName ?? null,
+        under_reviewer_last_name: data?.underReviewerLastName ?? null,
+      });
+      refresh();
+    } catch (err) {
+      setError(err.message || "Unable to start reviewing this report.");
+      refresh();
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const releaseReport = async (report) => {
+    const { claimedByMe } = reportAccess(report);
+    if (
+      !claimedByMe &&
+      !window.confirm(
+        `This report is being reviewed by ${reviewerName(report)}. Release their claim?`,
+      )
+    )
+      return;
+    try {
+      setBusy(`report-${report.report_id}-release`);
+      setError("");
+      await adminService.releaseReport(report.report_id, {
+        note: claimedByMe
+          ? "Review released from Admin page"
+          : "Claim released by administrator override",
+      });
+      patchReport(report.report_id, {
+        status: "pending",
+        under_review_by: null,
+        under_reviewer_first_name: null,
+        under_reviewer_last_name: null,
+      });
+      refresh();
+    } catch (err) {
+      setError(err.message || "Unable to release this report.");
+      refresh();
+    } finally {
+      setBusy("");
+    }
+  };
+
   const reviewReport = async (report, status, action = "none") => {
+    if (
+      reportAccess(report).claimedByOther &&
+      !window.confirm(
+        `This report is being reviewed by ${reviewerName(report)}. Override their claim and decide it now?`,
+      )
+    )
+      return false;
     let suspensionDays;
     let note;
     if (action === "suspend") {
@@ -369,6 +503,7 @@ export default function Admin() {
       reportLimit = reportHistoryLimit,
     } = {},
   ) => {
+    const requestId = ++userRequestId.current;
     try {
       setBusy(`user-${userId}`);
       setError("");
@@ -379,6 +514,7 @@ export default function Admin() {
         reportPage,
         reportLimit,
       });
+      if (requestId !== userRequestId.current) return;
       if (!data) {
         setError("Unable to load user details.");
         return;
@@ -390,9 +526,10 @@ export default function Admin() {
       setReportHistoryLimit(reportLimit);
       setSelectedUser(data);
     } catch (err) {
-      setError(err.message || "Unable to load user details.");
+      if (requestId === userRequestId.current)
+        setError(err.message || "Unable to load user details.");
     } finally {
-      setBusy("");
+      if (requestId === userRequestId.current) setBusy("");
     }
   };
 
@@ -471,6 +608,99 @@ export default function Admin() {
   }, [activeTab, rows, search]);
 
   const counts = overview?.counts || {};
+
+  // The buttons for one report, shared by the list and the report dialog so
+  // both follow the same rules. A decision closes the dialog when it
+  // succeeds; starting or releasing a review keeps it open.
+  const renderReportActions = (report, { inDialog = false } = {}) => {
+    const access = reportAccess(report);
+    if (!access.canClaim && !access.canDecide && !access.canRelease)
+      return null;
+    const isBusy = (suffix) => busy === `report-${report.report_id}-${suffix}`;
+    const decide = async (status, action) => {
+      if ((await reviewReport(report, status, action)) && inDialog)
+        setSelectedReport(null);
+    };
+    const contentReport = report.target_type !== "user";
+    const accountActions =
+      report.target_type === "user" && report.target_role !== "admin";
+    return (
+      <div className={inDialog ? styles.modalActions : styles.actions}>
+        {access.canClaim && (
+          <button
+            type="button"
+            className={styles.smallButton}
+            disabled={isBusy("claim")}
+            onClick={() => claimReport(report)}
+          >
+            Start review
+          </button>
+        )}
+        {access.canRelease && (
+          <button
+            type="button"
+            className={styles.smallButton}
+            disabled={isBusy("release")}
+            onClick={() => releaseReport(report)}
+          >
+            {access.claimedByMe ? "Release review" : "Release claim"}
+          </button>
+        )}
+        {access.canDecide && (
+          <>
+            <button
+              type="button"
+              className={styles.smallButton}
+              disabled={isBusy("dismissed-none")}
+              onClick={() => decide("dismissed", "none")}
+            >
+              {inDialog ? "Dismiss report" : "Dismiss"}
+            </button>
+            {contentReport && (
+              <button
+                type="button"
+                className={styles.smallButton}
+                disabled={isBusy("resolved-hide")}
+                onClick={() => decide("resolved", "hide")}
+              >
+                {inDialog ? "Hide content" : "Hide"}
+              </button>
+            )}
+            {contentReport && (
+              <button
+                type="button"
+                className={`${styles.smallButton} ${styles.danger}`}
+                disabled={isBusy("resolved-delete")}
+                onClick={() => decide("resolved", "delete")}
+              >
+                {inDialog ? "Remove content" : "Remove"}
+              </button>
+            )}
+            {accountActions && (
+              <button
+                type="button"
+                className={styles.smallButton}
+                disabled={isBusy("resolved-suspend")}
+                onClick={() => decide("resolved", "suspend")}
+              >
+                Suspend
+              </button>
+            )}
+            {accountActions && (
+              <button
+                type="button"
+                className={`${styles.smallButton} ${styles.danger}`}
+                disabled={isBusy("resolved-ban")}
+                onClick={() => decide("resolved", "ban")}
+              >
+                {inDialog ? "Ban user" : "Ban"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <main className={styles.page}>
@@ -579,8 +809,18 @@ export default function Admin() {
             onClick={() => openTab("reports")}
           >
             <AlertTriangle size={20} />
-            <span>Pending reports</span>
-            <strong>{overview ? (counts.pendingReportCount ?? 0) : "—"}</strong>
+            <span>Open reports</span>
+            <strong
+              title={
+                overview
+                  ? `${counts.pendingReportCount ?? 0} pending · ${counts.underReviewReportCount ?? 0} under review`
+                  : undefined
+              }
+            >
+              {overview
+                ? (counts.openReportCount ?? counts.pendingReportCount ?? 0)
+                : "—"}
+            </strong>
           </button>
           <button
             type="button"
@@ -742,6 +982,7 @@ export default function Admin() {
                       setPaging((current) => ({ ...current, page: 1 }));
                     }}
                   >
+                    <option value="open">Open (pending + under review)</option>
                     <option value="all">All statuses</option>
                     <option value="pending">Pending</option>
                     <option value="under_review">Under review</option>
@@ -842,6 +1083,8 @@ export default function Admin() {
                     <option value="answer_hidden">Answer hidden</option>
                     <option value="answer_deleted">Answer removed</option>
                     <option value="answer_visible">Answer restored</option>
+                    <option value="report_claimed">Report reviews started</option>
+                    <option value="report_released">Report claims released</option>
                     <option value="report_resolved">Reports resolved</option>
                     <option value="report_dismissed">Reports dismissed</option>
                     <option value="question_permanently_deleted">
@@ -911,7 +1154,9 @@ export default function Admin() {
                         <button
                           type="button"
                           className={styles.textButton}
-                          onClick={() => openUser(row.user_id)}
+                          onClick={() =>
+                            openUser(row.user_id, USER_DETAIL_DEFAULTS)
+                          }
                         >
                           {row.first_name} {row.last_name}
                         </button>
@@ -1049,14 +1294,17 @@ export default function Admin() {
                     >
                       Remove
                     </button>
-                    <button
-                      type="button"
-                      className={`${styles.smallButton} ${styles.danger}`}
-                      disabled={busy === `question-delete-${row.question_id}`}
-                      onClick={() => deleteQuestion(row.question_id)}
-                    >
-                      Permanent delete
-                    </button>
+                    {/* Permanent deletion is administrator-only on the server. */}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className={`${styles.smallButton} ${styles.danger}`}
+                        disabled={busy === `question-delete-${row.question_id}`}
+                        onClick={() => deleteQuestion(row.question_id)}
+                      >
+                        Permanent delete
+                      </button>
+                    )}
                   </div>
                 </article>
               ))
@@ -1119,14 +1367,17 @@ export default function Admin() {
                     >
                       Remove
                     </button>
-                    <button
-                      type="button"
-                      className={`${styles.smallButton} ${styles.danger}`}
-                      disabled={busy === `answer-delete-${row.answer_id}`}
-                      onClick={() => deleteAnswer(row.answer_id)}
-                    >
-                      Permanent delete
-                    </button>
+                    {/* Permanent deletion is administrator-only on the server. */}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className={`${styles.smallButton} ${styles.danger}`}
+                        disabled={busy === `answer-delete-${row.answer_id}`}
+                        onClick={() => deleteAnswer(row.answer_id)}
+                      >
+                        Permanent delete
+                      </button>
+                    )}
                   </div>
                 </article>
               ))
@@ -1179,26 +1430,20 @@ export default function Admin() {
           <div className={styles.recordList}>
             {rows.length ? (
               rows.map((row) => {
-                const canAct =
-                  row.status === "pending" ||
-                  (row.status === "under_review" &&
-                    Number(row.under_review_by) === Number(user.id));
                 const preview =
                   row.target_type === "question"
                     ? row.question_title || row.question_content
                     : row.target_type === "answer"
                       ? row.answer_content
-                      : `${row.target_first_name || ""} ${row.target_last_name || ""}`.trim();
+                      : fullName(row.target_first_name, row.target_last_name);
                 return (
                   <article className={styles.record} key={row.report_id}>
+                    {/* Opening a report only shows it: a review starts with
+                        the explicit "Start review" button. */}
                     <button
                       type="button"
                       className={styles.reportMain}
-                      onClick={() => {
-                        setSelectedReport(row);
-                        if (row.status === "pending")
-                          reviewReport(row, "under_review", "none");
-                      }}
+                      onClick={() => setSelectedReport(row)}
                     >
                       <span
                         className={`${styles.reportStatus} ${styles[`report_${row.status}`] || ""}`}
@@ -1216,80 +1461,11 @@ export default function Admin() {
                           ? new Date(row.created_at).toLocaleString()
                           : ""}
                       </small>
+                      {row.status === "under_review" && (
+                        <small>Under review by {reviewerName(row)}</small>
+                      )}
                     </button>
-                    {canAct && (
-                      <div className={styles.actions}>
-                        <button
-                          type="button"
-                          className={styles.smallButton}
-                          disabled={
-                            busy === `report-${row.report_id}-dismissed-none`
-                          }
-                          onClick={() => reviewReport(row, "dismissed", "none")}
-                        >
-                          Dismiss
-                        </button>
-                        {row.target_type !== "user" && (
-                          <button
-                            type="button"
-                            className={styles.smallButton}
-                            disabled={
-                              busy === `report-${row.report_id}-resolved-hide`
-                            }
-                            onClick={() =>
-                              reviewReport(row, "resolved", "hide")
-                            }
-                          >
-                            Hide
-                          </button>
-                        )}
-                        {row.target_type !== "user" && (
-                          <button
-                            type="button"
-                            className={`${styles.smallButton} ${styles.danger}`}
-                            disabled={
-                              busy === `report-${row.report_id}-resolved-delete`
-                            }
-                            onClick={() =>
-                              reviewReport(row, "resolved", "delete")
-                            }
-                          >
-                            Remove
-                          </button>
-                        )}
-                        {row.target_type === "user" &&
-                          row.target_role !== "admin" && (
-                            <button
-                              type="button"
-                              className={styles.smallButton}
-                              disabled={
-                                busy ===
-                                `report-${row.report_id}-resolved-suspend`
-                              }
-                              onClick={() =>
-                                reviewReport(row, "resolved", "suspend")
-                              }
-                            >
-                              Suspend
-                            </button>
-                          )}
-                        {row.target_type === "user" &&
-                          row.target_role !== "admin" && (
-                            <button
-                              type="button"
-                              className={`${styles.smallButton} ${styles.danger}`}
-                              disabled={
-                                busy === `report-${row.report_id}-resolved-ban`
-                              }
-                              onClick={() =>
-                                reviewReport(row, "resolved", "ban")
-                              }
-                            >
-                              Ban
-                            </button>
-                          )}
-                      </div>
-                    )}
+                    {renderReportActions(row)}
                   </article>
                 );
               })
@@ -1338,7 +1514,7 @@ export default function Admin() {
         )}
       </section>
 
-      {selectedReport && (
+      {currentReport && (
         <div
           className={styles.modalBackdrop}
           role="presentation"
@@ -1355,9 +1531,9 @@ export default function Admin() {
             <header className={styles.modalHeader}>
               <div>
                 <span className={styles.eyebrow}>
-                  Report #{selectedReport.report_id}
+                  Report #{currentReport.report_id}
                 </span>
-                <h2>{selectedReport.target_type} report</h2>
+                <h2>{currentReport.target_type} report</h2>
               </div>
               <button
                 type="button"
@@ -1372,44 +1548,46 @@ export default function Admin() {
               <dl className={styles.reportDetails}>
                 <div>
                   <dt>Status</dt>
-                  <dd>{selectedReport.status?.replace("_", " ")}</dd>
+                  <dd>{currentReport.status?.replace("_", " ")}</dd>
                 </div>
                 <div>
                   <dt>Reason</dt>
-                  <dd>{selectedReport.reason}</dd>
+                  <dd>{currentReport.reason}</dd>
                 </div>
                 <div>
                   <dt>Reporter</dt>
                   <dd>
-                    {selectedReport.reporter_first_name}{" "}
-                    {selectedReport.reporter_last_name}
+                    {currentReport.reporter_first_name}{" "}
+                    {currentReport.reporter_last_name}
                   </dd>
                 </div>
-                <div>
-                  <dt>Reported user</dt>
-                  <dd>
-                    {selectedReport.target_first_name}{" "}
-                    {selectedReport.target_last_name}
-                    {selectedReport.target_email
-                      ? ` · ${selectedReport.target_email}`
-                      : ""}
-                  </dd>
-                </div>
+                {currentReport.target_type === "user" && (
+                  <div>
+                    <dt>Reported user</dt>
+                    <dd>
+                      {currentReport.target_first_name}{" "}
+                      {currentReport.target_last_name}
+                      {currentReport.target_email
+                        ? ` · ${currentReport.target_email}`
+                        : ""}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt>Created</dt>
                   <dd>
-                    {selectedReport.created_at
-                      ? new Date(selectedReport.created_at).toLocaleString()
+                    {currentReport.created_at
+                      ? new Date(currentReport.created_at).toLocaleString()
                       : "—"}
                   </dd>
                 </div>
                 <div>
                   <dt>Reviewer</dt>
                   <dd>
-                    {selectedReport.resolver_first_name
-                      ? `${selectedReport.resolver_first_name} ${selectedReport.resolver_last_name}`
-                      : selectedReport.status === "under_review"
-                        ? `${selectedReport.under_reviewer_first_name || ""} ${selectedReport.under_reviewer_last_name || ""}`.trim()
+                    {currentReport.resolver_first_name
+                      ? `${currentReport.resolver_first_name} ${currentReport.resolver_last_name}`
+                      : currentReport.status === "under_review"
+                        ? `Under review by ${reviewerName(currentReport)}`
                         : "—"}
                   </dd>
                 </div>
@@ -1417,132 +1595,45 @@ export default function Admin() {
               <div className={styles.reportDescription}>
                 <strong>Description</strong>
                 <p>
-                  {selectedReport.description ||
+                  {currentReport.description ||
                     "No additional description provided."}
                 </p>
               </div>
               <div className={styles.reportPreview}>
                 <strong>Reported content</strong>
-                {selectedReport.target_type === "question" && (
+                {currentReport.target_type === "question" && (
                   <p>
-                    {selectedReport.question_author_first_name
-                      ? `Author: ${selectedReport.question_author_first_name} ${selectedReport.question_author_last_name}\n\n`
+                    {currentReport.question_author_first_name
+                      ? `Author: ${currentReport.question_author_first_name} ${currentReport.question_author_last_name}\n\n`
                       : ""}
-                    {selectedReport.question_title
-                      ? `${selectedReport.question_title}\n\n`
+                    {currentReport.question_title
+                      ? `${currentReport.question_title}\n\n`
                       : ""}
-                    {selectedReport.question_content || "Content unavailable."}
+                    {currentReport.question_content || "Content unavailable."}
                   </p>
                 )}
-                {selectedReport.target_type === "answer" && (
+                {currentReport.target_type === "answer" && (
                   <p>
-                    {selectedReport.answer_author_first_name
-                      ? `Author: ${selectedReport.answer_author_first_name} ${selectedReport.answer_author_last_name}\n\n`
+                    {currentReport.answer_author_first_name
+                      ? `Author: ${currentReport.answer_author_first_name} ${currentReport.answer_author_last_name}\n\n`
                       : ""}
-                    {selectedReport.answer_question_title
-                      ? `Answer to: ${selectedReport.answer_question_title}\n\n`
+                    {currentReport.answer_question_title
+                      ? `Answer to: ${currentReport.answer_question_title}\n\n`
                       : ""}
-                    {selectedReport.answer_content || "Content unavailable."}
+                    {currentReport.answer_content || "Content unavailable."}
                   </p>
                 )}
-                {selectedReport.target_type === "user" && (
+                {currentReport.target_type === "user" && (
                   <p>
-                    {selectedReport.target_first_name}{" "}
-                    {selectedReport.target_last_name} ·{" "}
-                    {selectedReport.target_role || "user"} ·{" "}
-                    {selectedReport.target_account_status || "active"}
+                    {currentReport.target_first_name}{" "}
+                    {currentReport.target_last_name} ·{" "}
+                    {currentReport.target_role || "user"} ·{" "}
+                    {currentReport.target_account_status || "active"}
                   </p>
                 )}
               </div>
             </div>
-            {["pending", "under_review"].includes(selectedReport.status) &&
-              (selectedReport.status === "pending" ||
-                Number(selectedReport.under_review_by) === Number(user.id)) && (
-                <div className={styles.modalActions}>
-                  <button
-                    type="button"
-                    className={styles.smallButton}
-                    onClick={async () => {
-                      if (
-                        await reviewReport(selectedReport, "dismissed", "none")
-                      )
-                        setSelectedReport(null);
-                    }}
-                  >
-                    Dismiss report
-                  </button>
-                  {selectedReport.target_type !== "user" && (
-                    <button
-                      type="button"
-                      className={styles.smallButton}
-                      onClick={async () => {
-                        if (
-                          await reviewReport(selectedReport, "resolved", "hide")
-                        )
-                          setSelectedReport(null);
-                      }}
-                    >
-                      Hide content
-                    </button>
-                  )}
-                  {selectedReport.target_type !== "user" && (
-                    <button
-                      type="button"
-                      className={`${styles.smallButton} ${styles.danger}`}
-                      onClick={async () => {
-                        if (
-                          await reviewReport(
-                            selectedReport,
-                            "resolved",
-                            "delete",
-                          )
-                        )
-                          setSelectedReport(null);
-                      }}
-                    >
-                      Remove content
-                    </button>
-                  )}
-                  {selectedReport.target_type === "user" &&
-                    selectedReport.target_role !== "admin" && (
-                      <button
-                        type="button"
-                        className={styles.smallButton}
-                        onClick={async () => {
-                          if (
-                            await reviewReport(
-                              selectedReport,
-                              "resolved",
-                              "suspend",
-                            )
-                          )
-                            setSelectedReport(null);
-                        }}
-                      >
-                        Suspend
-                      </button>
-                    )}
-                  {selectedReport.target_type === "user" &&
-                    selectedReport.target_role !== "admin" && (
-                      <button
-                        type="button"
-                        className={`${styles.smallButton} ${styles.danger}`}
-                        onClick={async () => {
-                          if (
-                            await reviewReport(
-                              selectedReport,
-                              "resolved",
-                              "ban",
-                            )
-                          )
-                            setSelectedReport(null);
-                        }}
-                      >
-                        Ban user
-                      </button>
-                    )}
-                </div>
-              )}
+            {renderReportActions(currentReport, { inDialog: true })}
           </section>
         </div>
       )}
@@ -1607,7 +1698,17 @@ export default function Admin() {
                   </dd>
                 </div>
               </dl>
-              <h3>Questions ({selectedUser.questions.length})</h3>
+              <h3>
+                Questions (
+                {selectedUser.questionTotal ?? selectedUser.questions.length})
+              </h3>
+              {(selectedUser.questionTotal ?? 0) >
+                selectedUser.questions.length && (
+                <p className={styles.state}>
+                  Showing the latest {selectedUser.questions.length} of{" "}
+                  {selectedUser.questionTotal} questions.
+                </p>
+              )}
               {selectedUser.questions.map((item) => (
                 <p key={item.question_id}>
                   <strong>{item.title}</strong>
@@ -1616,7 +1717,16 @@ export default function Admin() {
                 </p>
               ))}
               {!selectedUser.questions.length && <p>No questions.</p>}
-              <h3>Answers ({selectedUser.answers.length})</h3>
+              <h3>
+                Answers (
+                {selectedUser.answerTotal ?? selectedUser.answers.length})
+              </h3>
+              {(selectedUser.answerTotal ?? 0) > selectedUser.answers.length && (
+                <p className={styles.state}>
+                  Showing the latest {selectedUser.answers.length} of{" "}
+                  {selectedUser.answerTotal} answers.
+                </p>
+              )}
               {selectedUser.answers.map((item) => (
                 <p key={item.answer_id}>
                   <strong>{item.question_title}</strong>
@@ -1640,6 +1750,7 @@ export default function Admin() {
                 >
                   <option value="all">All</option>
                   <option value="account">Account</option>
+                  <option value="role">Role changes</option>
                   <option value="suspension">Suspensions</option>
                   <option value="ban">Bans</option>
                   <option value="restoration">Restorations</option>
@@ -1696,7 +1807,11 @@ export default function Admin() {
                 <p>No moderation history.</p>
               )}
               <h3>
-                Report history ({selectedUser.reportHistory?.length || 0})
+                Report history (
+                {selectedUser.reportMeta?.totalItems ??
+                  selectedUser.reportHistory?.length ??
+                  0}
+                )
               </h3>
               {selectedUser.reportHistory?.length ? (
                 <>

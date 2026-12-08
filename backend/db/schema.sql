@@ -24,7 +24,8 @@ CREATE TABLE `users` (
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CHECK (`email` = LOWER(`email`)),
     
-    INDEX `idx_users_email` (`email`)
+    INDEX `idx_users_email` (`email`),
+    INDEX `idx_users_role_status` (`role`, `account_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------
@@ -184,9 +185,12 @@ CREATE TABLE `moderation_audit_logs` (
     `note` VARCHAR(500) NULL,
     `metadata` JSON NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (`actor_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
+    -- RESTRICT: deleting a user must never delete the audit entries they wrote
+    -- (MySQL runs no triggers for cascaded deletes). See migration 011.
+    CONSTRAINT `fk_moderation_audit_actor` FOREIGN KEY (`actor_id`) REFERENCES `users`(`user_id`) ON DELETE RESTRICT,
     INDEX `idx_moderation_audit_target` (`target_type`, `target_id`),
-    INDEX `idx_moderation_audit_created` (`created_at`)
+    INDEX `idx_moderation_audit_created` (`created_at`),
+    INDEX `idx_moderation_audit_actor_created` (`actor_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------
@@ -209,7 +213,7 @@ CREATE TABLE `reports` (
     `resolution_note` VARCHAR(500) NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (`reporter_id`) REFERENCES `users`(`user_id`) ON DELETE CASCADE,
-    FOREIGN KEY (`under_review_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
+    CONSTRAINT `fk_reports_under_review_by` FOREIGN KEY (`under_review_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
     FOREIGN KEY (`resolved_by`) REFERENCES `users`(`user_id`) ON DELETE SET NULL,
     INDEX `idx_reports_status_created` (`status`, `created_at`),
     INDEX `idx_reports_target_status` (`target_type`, `target_id`, `status`),

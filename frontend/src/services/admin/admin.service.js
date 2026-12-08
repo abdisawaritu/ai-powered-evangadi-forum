@@ -73,6 +73,13 @@ export const adminService = {
       null,
     );
   },
+  /** Gives up a claim: the report goes back to pending. */
+  async releaseReport(reportId, payload = {}) {
+    return unwrap(
+      await apiClient.patch(`/api/admin/reports/${reportId}/release`, payload),
+      null,
+    );
+  },
   async deleteQuestion(questionId, payload = {}) {
     return unwrap(
       await apiClient.delete(`/api/admin/questions/${questionId}`, {

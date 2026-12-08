@@ -146,6 +146,19 @@ export const reportReviewValidation = [
   validationErrorHandler,
 ];
 
+export const reportReleaseValidation = [
+  param("reportId")
+    .isInt({ min: 1 })
+    .withMessage("Report ID must be a positive integer"),
+  body("note")
+    .optional()
+    .isString()
+    .trim()
+    .isLength({ max: 500 })
+    .withMessage("Note is too long"),
+  validationErrorHandler,
+];
+
 export const reportListValidation = [
   ...paginationQueryRules(),
   query("search")
@@ -154,9 +167,10 @@ export const reportListValidation = [
     .withMessage("search must be text")
     .isLength({ max: 100 })
     .withMessage("search must be 100 characters or fewer"),
+  // "open" = pending or under review (everything still awaiting a decision).
   query("status")
     .optional()
-    .isIn(["pending", "under_review", "resolved", "dismissed"])
+    .isIn(["open", "pending", "under_review", "resolved", "dismissed"])
     .withMessage("Invalid report status"),
   query("targetType")
     .optional()
@@ -215,6 +229,7 @@ export const userDetailValidation = [
     .isIn([
       "all",
       "account",
+      "role",
       "suspension",
       "ban",
       "restoration",
