@@ -86,6 +86,19 @@ mysql -u <user> -p <database> < backend/db/migrations/006_chatbot.sql
 
 Conversations are kept until the user deletes them; deleting a user deletes their conversations.
 
+## Answer comments
+
+Existing databases must apply:
+
+```text
+backend/db/migrations/008_answer_comments.sql
+```
+
+This creates `answer_comments`, linked to answers and users, with soft-delete
+fields. The migration is safe to run again and does not alter existing rows.
+Apply it to the database configured in `backend/.env` before deploying the
+comment API. Do not run `schema.sql` against an existing database.
+
 ## Email verification and password reset
 
 Existing databases must also apply:

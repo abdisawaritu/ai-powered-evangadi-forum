@@ -29,6 +29,18 @@ const ForgotPassword = lazy(
   () => import("./pages/ForgotPassword/ForgotPassword"),
 );
 const ResetPassword = lazy(() => import("./pages/ResetPassword/ResetPassword"));
+import Auth from "./pages/Auth/Auth";
+import Dashboard from "./pages/Dashboard/Dashboard";
+import Landing from "./pages/Landing/Landing";
+import MyQuestions from "./pages/MyQuestions/MyQuestions";
+import PostQuestion from "./pages/PostQuestion/PostQuestion";
+import QuestionDetails from "./pages/QuestionDetails/QuestionDetails";
+import RagDocuments from "./pages/RagDocuments/RagDocuments";
+import Admin from "./pages/Admin/Admin";
+import SiteTranslator from "./components/SiteTranslator/SiteTranslator.jsx";
+import VerifyEmail from "./pages/VerifyEmail/VerifyEmail";
+import ForgotPassword from "./pages/ForgotPassword/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword/ResetPassword";
 
 function App() {
   return (
@@ -46,6 +58,12 @@ function App() {
             <Route path="/" element={<Landing />} />
             <Route path="/auth" element={<Auth />} />
             {/* The emailed links open /verify-email and /reset-password: keep
+        <SiteTranslator />
+        <Routes>
+          {/* Public routes */}
+          <Route path="/" element={<Landing />} />
+          <Route path="/auth" element={<Auth />} />
+          {/* The emailed links open /verify-email and /reset-password: keep
               these paths in step with backend/src/utils/mail/mailer.js. */}
             <Route path="/verify-email" element={<VerifyEmail />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
