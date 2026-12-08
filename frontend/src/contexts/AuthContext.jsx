@@ -51,6 +51,11 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
+  function updateUser(nextUser) {
+    setUser(nextUser);
+    localStorage.setItem("user", JSON.stringify(nextUser));
+  }
+
   useEffect(() => {
     if (!authService.getStoredToken()) return;
 
@@ -76,6 +81,7 @@ export function AuthProvider({ children }) {
         register,
         logout,
         clearSession,
+        updateUser,
       }}
     >
       {children}

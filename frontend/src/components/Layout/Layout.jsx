@@ -91,6 +91,7 @@ export default function Layout() {
     if (path.startsWith("/question/")) return "Discussion";
     if (path === "/rag-documents") return "Knowledge base";
     if (path === "/admin") return "Administration";
+    if (path === "/profile") return "Profile";
     return "Forum";
   };
 
@@ -109,6 +110,8 @@ export default function Layout() {
       return "Private PDF library: reader, semantic search, and AI answers with citations per document.";
     if (path === "/admin")
       return "Platform metrics, account management, content moderation, and audit activity.";
+    if (path === "/profile")
+      return "View your community activity and update your public profile details.";
     return "";
   };
 
