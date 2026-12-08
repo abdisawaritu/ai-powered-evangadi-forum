@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import ResendVerification from '../../components/AuthFlow/ResendVerification';
 import { validateNewPassword } from '../../services/auth/authPolicy';
+import { postLoginPath } from '../../lib/authRedirect';
 import styles from './Auth.module.css';
 
 export default function Auth() {
@@ -141,11 +142,9 @@ export default function Auth() {
         // Delay redirect to show successful message
         await new Promise(resolve => setTimeout(resolve, 1000));
 
-        // Check location state for original URL after login
-        // Redirect to original URL if present, otherwise dashboard
-        const from = location.state?.from?.pathname || '/dashboard';
-        navigate(from, { replace: true });
-        navigate(from, { replace: true });
+        // Back to the protected page that sent them here, or Home (always
+        // Home after a logout). See postLoginPath.
+        navigate(postLoginPath(location.state), { replace: true });
       } else {
         // Registration flow
         const { verificationEmailSent } = await register({

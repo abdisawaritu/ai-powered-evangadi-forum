@@ -2,19 +2,33 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { authService } from "./../services/auth/auth.service";
 import { useNavigate } from "react-router-dom";
 import { mergeSessionUser } from "../lib/sessionUser.js";
+import { isTokenExpired } from "../lib/authRedirect.js";
 
 const AuthContext = createContext(undefined);
 
-/** Restores the session saved in localStorage (token + user) on first render. */
+/**
+ * Restores the session saved in localStorage (token + user) on first render.
+ * A token that has already expired is dropped, so the visitor starts signed
+ * out (the landing page then offers Sign in / Create account) instead of
+ * being bounced to the sign-in page when the server refuses it.
+ */
 function getInitialUser() {
   const token = authService.getStoredToken();
+  if (!token) return null;
+  if (isTokenExpired(token)) {
+    authService.logout();
+    return null;
+  }
   const storedUser = authService.getStoredUser();
-  return token && storedUser ? storedUser : null;
+  return storedUser || null;
 }
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(getInitialUser);
   const [loading, setLoading] = useState(false);
+  // "logout" after the person signed out themselves. Protected pages then do
+  // not remember where they were, so the next sign-in opens Home.
+  const [signedOutBy, setSignedOutBy] = useState(null);
   const navigate = useNavigate();
 
   const login = async (credentials) => {
@@ -22,6 +36,7 @@ export function AuthProvider({ children }) {
     try {
       const { user } = await authService.login(credentials);
       setUser(user);
+      setSignedOutBy(null);
       return { success: true };
     } finally {
       setLoading(false);
@@ -41,8 +56,11 @@ export function AuthProvider({ children }) {
 
   function logout() {
     authService.logout();
+    // Set together with the user so that a protected page re-drawn before the
+    // navigation below already knows this was a logout (see ProtectedRoute).
+    setSignedOutBy("logout");
     setUser(null);
-    navigate("/auth");
+    navigate("/auth", { state: { loggedOut: true } });
   }
 
   // Forgets the signed-in user without leaving the page. Used after a password
@@ -69,7 +87,11 @@ export function AuthProvider({ children }) {
         setUser(nextUser);
         localStorage.setItem("user", JSON.stringify(nextUser));
       })
-      .catch(() => {});
+      .catch((error) => {
+        // The server no longer accepts the saved session (revoked or
+        // expired). The API client has cleared it; show the signed-out view.
+        if (error?.status === 401) setUser(null);
+      });
   }, []);
 
   // Refresh the stored user role from the backend whenever an authenticated session is restored.
@@ -80,6 +102,7 @@ export function AuthProvider({ children }) {
         user,
         loading,
         isAuthenticated: Boolean(user),
+        signedOutBy,
         login,
         register,
         logout,

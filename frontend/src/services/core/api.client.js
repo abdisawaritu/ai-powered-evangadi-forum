@@ -1,4 +1,5 @@
 import axios from "axios";
+import { isPublicPage } from "../../lib/authRedirect.js";
 
 const PUBLIC_AUTH_ENDPOINTS = new Set([
   "/api/auth/login",
@@ -33,7 +34,11 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401 && !isAuthEndpoint) {
       localStorage.removeItem("token");
       localStorage.removeItem("user");
-      window.location.href = "/auth";
+      // On a public page (such as the landing page) the visitor simply becomes
+      // signed out and stays; anywhere else they must sign in again.
+      if (!isPublicPage(window.location?.pathname)) {
+        window.location.href = "/auth";
+      }
     }
 
     return Promise.reject(error);

@@ -220,4 +220,27 @@ describe("a 401 elsewhere still ends the session", () => {
     await rejection(apiClient.post("/api/auth/reset-password", {}));
     assert.equal(store.get("token"), "old");
   });
+
+  test("on a public page the session is cleared but the visitor stays there", async () => {
+    const originalLocation = globalThis.window.location;
+    try {
+      for (const pathname of ["/", "/auth", "/verify-email", "/forgot-password", "/reset-password"]) {
+        globalThis.window.location = { pathname, href: pathname };
+        store.set("token", "expired");
+        store.set("user", "{}");
+        reply = () => ({ status: 401, data: {} });
+        await rejection(apiClient.get("/api/auth/me"));
+        assert.equal(store.get("token"), undefined, pathname);
+        assert.equal(store.get("user"), undefined, pathname);
+        assert.equal(globalThis.window.location.href, pathname, pathname);
+      }
+      // A protected page still sends them to sign in.
+      globalThis.window.location = { pathname: "/rag-documents", href: "/rag-documents" };
+      store.set("token", "expired");
+      await rejection(apiClient.get("/api/auth/me"));
+      assert.equal(globalThis.window.location.href, "/auth");
+    } finally {
+      globalThis.window.location = originalLocation;
+    }
+  });
 });
