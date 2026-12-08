@@ -5,6 +5,13 @@ import styles from "./Navbar.module.css";
 
 /** The backend rejects semantic queries shorter than this (GET /api/questions/search). */
 const MIN_SEMANTIC_LENGTH = 5;
+const API_BASE_URL =
+  import.meta.env?.VITE_API_BASE_URL || "http://localhost:3777";
+
+function resolveAvatarUrl(url) {
+  if (!url) return null;
+  return url.startsWith("/") ? `${API_BASE_URL}${url}` : url;
+}
 
 /**
  * Top bar: page title, debounced text search → `/dashboard?q=…`, optional AI semantic search.
@@ -119,14 +126,20 @@ export default function Navbar({
       </form>
 
       <div className={styles.navbar__actions}>
-        <div className={styles.navbar__user}>
+        <button
+          type="button"
+          className={styles.navbar__user}
+          onClick={() => navigate("/profile")}
+          aria-label="Open your profile"
+          title="Open profile"
+        >
           <span className={styles["navbar__user-name"]}>
             {user ? `${user.firstName} ${user.lastName}` : "Guest"}
           </span>
           <div className={styles["navbar__user-avatar"]}>
             <img
               src={
-                user?.avatar ||
+                resolveAvatarUrl(user?.avatarUrl || user?.avatar) ||
                 `https://ui-avatars.com/api/?name=${
                   user?.firstName || "User"
                 }+${user?.lastName || ""}&background=random`
@@ -135,7 +148,7 @@ export default function Navbar({
               referrerPolicy="no-referrer"
             />
           </div>
-        </div>
+        </button>
         {user && (
           <button
             type="button"

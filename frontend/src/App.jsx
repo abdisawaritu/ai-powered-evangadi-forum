@@ -30,6 +30,7 @@ const ForgotPassword = lazy(
   () => import("./pages/ForgotPassword/ForgotPassword"),
 );
 const ResetPassword = lazy(() => import("./pages/ResetPassword/ResetPassword"));
+const Profile = lazy(() => import("./pages/Profile/Profile"));
 
 function App() {
   return (
@@ -113,6 +114,14 @@ function App() {
                       <LazyAdmin />
                     </Suspense>
                   </RoleProtectedRoute>
+                }
+              />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <Profile />
+                  </ProtectedRoute>
                 }
               />
               {/* The assistant is the floating widget on every page. This keeps

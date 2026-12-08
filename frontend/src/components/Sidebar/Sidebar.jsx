@@ -48,6 +48,14 @@ export default function Sidebar({
         ]
       : NAV_ITEMS;
 
+  const API_BASE_URL =
+    import.meta.env?.VITE_API_BASE_URL || "http://localhost:3777";
+
+  function resolveAvatarUrl(url) {
+    if (!url) return null;
+    return url.startsWith("/") ? `${API_BASE_URL}${url}` : url;
+  }
+
   return (
     <>
       <aside
@@ -151,29 +159,36 @@ export default function Sidebar({
             <span className={styles.sidebar__label}>New Question</span>
           </button>
 
-          <div className={styles.sidebar__user}>
-            <div className={styles.sidebar__profile}>
-              <div className={styles.sidebar__avatar}>
-                <img
-                  src={
-                    user?.avatar ||
-                    `https://ui-avatars.com/api/?name=${
-                      user?.firstName || "User"
-                    }+${user?.lastName || ""}&background=random`
-                  }
-                  alt={`${user?.firstName} ${user?.lastName}`}
-                  className={styles["sidebar__avatar-image"]}
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-              <div className={styles.sidebar__info}>
-                <p className={styles.sidebar__name}>
-                  {user?.firstName} {user?.lastName}
-                </p>
-                <p className={styles.sidebar__role}>Learner</p>
-              </div>
+          <button
+            type="button"
+            className={styles.sidebar__profile}
+            onClick={() => {
+              navigate("/profile");
+              onNavigate?.();
+            }}
+            aria-label="Open your profile"
+            title="Open profile"
+          >
+            <div className={styles.sidebar__avatar}>
+              <img
+                src={
+                  resolveAvatarUrl(user?.avatarUrl || user?.avatar) ||
+                  `https://ui-avatars.com/api/?name=${
+                    user?.firstName || "User"
+                  }+${user?.lastName || ""}&background=random`
+                }
+                alt={`${user?.firstName} ${user?.lastName}`}
+                className={styles["sidebar__avatar-image"]}
+                referrerPolicy="no-referrer"
+              />
             </div>
-          </div>
+            <div className={styles.sidebar__info}>
+              <p className={styles.sidebar__name}>
+                {user?.firstName} {user?.lastName}
+              </p>
+              <p className={styles.sidebar__role}>Learner</p>
+            </div>
+          </button>
         </div>
       </aside>
       {onToggle && (
