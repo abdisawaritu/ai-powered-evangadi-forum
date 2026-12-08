@@ -385,7 +385,7 @@ export const searchQuestionsSemanticService = async ({
     SELECT qv.question_id, qv.embedding, qv.source_text, q.title, q.content
     FROM question_vectors qv
     JOIN questions q ON q.question_id = qv.question_id
-    WHERE qv.status = 'ready'
+    WHERE qv.status = 'ready' AND q.moderation_status = 'visible' AND q.is_deleted = 0
   `;
   const vectorRows = await safeExecute(vectorsSql, []);
 
@@ -453,7 +453,7 @@ export const searchQuestionsSemanticService = async ({
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
     LEFT JOIN answers a ON q.question_id = a.question_id AND a.moderation_status = 'visible' AND a.is_deleted = 0
-    WHERE q.question_id IN (${placeholders}) AND q.is_deleted = 0
+    WHERE q.question_id IN (${placeholders}) AND q.moderation_status = 'visible' AND q.is_deleted = 0
     GROUP BY q.question_id, u.user_id
   `;
 
@@ -526,7 +526,7 @@ export const getSimilarQuestionsService = async ({
       qv.source_text
     FROM questions q
     LEFT JOIN question_vectors qv ON q.question_id = qv.question_id
-    WHERE q.question_hash = ? AND q.is_deleted = 0
+    WHERE q.question_hash = ? AND q.moderation_status = 'visible' AND q.is_deleted = 0
     LIMIT 1
   `;
   const sourceRows = await safeExecute(sourceSql, [questionHash]);
@@ -562,6 +562,7 @@ export const getSimilarQuestionsService = async ({
     FROM question_vectors qv
     JOIN questions q ON q.question_id = qv.question_id
     WHERE qv.status = 'ready' AND qv.question_id != ?
+      AND q.moderation_status = 'visible' AND q.is_deleted = 0
   `;
   const otherRows = await safeExecute(otherVectorsSql, [sourceQuestionId]);
 
@@ -620,7 +621,7 @@ export const getSimilarQuestionsService = async ({
     FROM questions q
     JOIN users u ON q.user_id = u.user_id
     LEFT JOIN answers a ON q.question_id = a.question_id AND a.moderation_status = 'visible' AND a.is_deleted = 0
-    WHERE q.question_id IN (${placeholders}) AND q.is_deleted = 0
+    WHERE q.question_id IN (${placeholders}) AND q.moderation_status = 'visible' AND q.is_deleted = 0
     GROUP BY q.question_id, u.user_id
   `;
 

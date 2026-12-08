@@ -10,6 +10,7 @@ import {
   moderationValidation,
   positiveIdValidation,
   adminListValidation,
+  adminContentListValidation,
   reportReviewValidation,
   reportReleaseValidation,
   reportListValidation,
@@ -34,12 +35,22 @@ import {
   deleteAdminAnswerController,
   getAdminUserDetailController,
   releaseAdminReportClaimController,
+  listAdminDocumentsController,
 } from "../controller/admin.controller.js";
 
 const router = express.Router();
 router.use(authenticateUser);
 
+// Role checks run before input validation on every route, so a caller
+// without access gets 403 whatever they send.
 router.get("/overview", authorizeModeratorOrAdmin, getAdminOverviewController);
+// Every user's documents (the RAG library lists only your own).
+router.get(
+  "/documents",
+  authorizeAdmin,
+  adminListValidation,
+  listAdminDocumentsController,
+);
 router.get(
   "/users",
   authorizeAdmin,
@@ -48,14 +59,14 @@ router.get(
 );
 router.patch(
   "/users/:userId/role",
-  roleValidation,
   authorizeAdmin,
+  roleValidation,
   updateAdminUserRoleController,
 );
 router.patch(
   "/users/:userId/account-state",
-  accountStateValidation,
   authorizeAdmin,
+  accountStateValidation,
   updateAdminUserAccountStateController,
 );
 router.get(
@@ -69,27 +80,27 @@ router.get(
 router.get(
   "/questions",
   authorizeModeratorOrAdmin,
-  adminListValidation,
+  adminContentListValidation,
   listAdminQuestionsController,
 );
 router.patch(
   "/questions/:questionId/moderation",
+  authorizeModeratorOrAdmin,
   positiveIdValidation,
   moderationValidation,
-  authorizeModeratorOrAdmin,
   moderateQuestionController,
 );
 router.get(
   "/answers",
   authorizeModeratorOrAdmin,
-  adminListValidation,
+  adminContentListValidation,
   listAdminAnswersController,
 );
 router.patch(
   "/answers/:answerId/moderation",
+  authorizeModeratorOrAdmin,
   positiveIdValidation,
   moderationValidation,
-  authorizeModeratorOrAdmin,
   moderateAnswerController,
 );
 router.get(
@@ -120,16 +131,16 @@ router.patch(
 );
 router.delete(
   "/questions/:questionId",
+  authorizeAdmin,
   positiveIdValidation,
   permanentDeleteValidation,
-  authorizeAdmin,
   deleteAdminQuestionController,
 );
 router.delete(
   "/answers/:answerId",
+  authorizeAdmin,
   positiveIdValidation,
   permanentDeleteValidation,
-  authorizeAdmin,
   deleteAdminAnswerController,
 );
 

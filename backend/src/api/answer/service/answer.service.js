@@ -18,9 +18,10 @@ const mapAnswer = (row) => ({
   },
 });
 
+// A hidden or removed question takes no new answers and lists none.
 const getQuestionOwner = async (questionId) => {
   const rows = await safeExecute(
-    "SELECT question_id, user_id FROM questions WHERE question_id = ? AND is_deleted = 0 LIMIT 1",
+    "SELECT question_id, user_id FROM questions WHERE question_id = ? AND moderation_status = 'visible' AND is_deleted = 0 LIMIT 1",
     [questionId],
   );
   if (rows.length === 0) {

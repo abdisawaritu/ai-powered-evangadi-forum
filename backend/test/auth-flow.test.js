@@ -630,6 +630,21 @@ describe("signing in", () => {
     assert.deepEqual([still.status, still.body.msg], [401, "Your account is temporarily suspended"]);
     assert.equal(over.status, 200);
     assert.equal(mem.byEmail("s2@example.com").account_status, "active");
+
+    // The automatic reactivation is recorded, once, against the account.
+    const s2 = mem.byEmail("s2@example.com").user_id;
+    assert.equal(mem.state.audit.length, 1);
+    const [entry] = mem.state.audit;
+    assert.deepEqual(
+      [entry.actor_id, entry.target_type, entry.target_id, entry.action_type],
+      [s2, "user", s2, "account_active"],
+    );
+    assert.equal(entry.metadata.automatic, true);
+    assert.equal(entry.metadata.reason, "suspension_expired");
+
+    // A second sign-in finds the account already active: nothing more is recorded.
+    assert.equal((await login("s2@example.com", "right-password-1")).status, 200);
+    assert.equal(mem.state.audit.length, 1);
   });
 
   test("administrators and moderators (verified by the migration) sign in with their role intact", async () => {

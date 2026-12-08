@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { safeExecute } from "../../../../db/config.js";
+import { safeExecute, withTransaction } from "../../../../db/config.js";
 import {
   BadRequestError,
   ERROR_CODES,
@@ -132,12 +132,38 @@ export const loginService = async ({ email, password }) => {
       throw new UnauthenticatedError("Your account is temporarily suspended");
     }
 
-    await safeExecute(
-      `UPDATE users
-       SET account_status = 'active', suspended_until = NULL, suspension_reason = NULL
-       WHERE user_id = ?`,
-      [user.user_id],
-    );
+    // The suspension has ended: reactivate the account and record it in the
+    // moderation audit log. No one acted, so the entry names the account
+    // itself and is marked automatic.
+    await withTransaction(async (tx) => {
+      const reactivated = await tx.execute(
+        `UPDATE users
+         SET account_status = 'active', suspended_until = NULL, suspension_reason = NULL
+         WHERE user_id = ? AND account_status = 'suspended'`,
+        [user.user_id],
+      );
+      if (!reactivated.affectedRows) return;
+      await tx.execute(
+        `INSERT INTO moderation_audit_logs
+         (actor_id, target_type, target_id, action_type, note, metadata)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          user.user_id,
+          "user",
+          user.user_id,
+          "account_active",
+          "Suspension expired",
+          JSON.stringify({
+            previousValue: "suspended",
+            newValue: "active",
+            state: "active",
+            automatic: true,
+            reason: "suspension_expired",
+            suspensionEndsAt: user.suspended_until,
+          }),
+        ],
+      );
+    });
   }
 
   // Checked only after the password is proven, so someone without the password
