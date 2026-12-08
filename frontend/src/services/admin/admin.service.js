@@ -16,6 +16,12 @@ export const adminService = {
   async getUsers(params = {}) {
     return unwrapPage(await apiClient.get("/api/admin/users", { params }));
   },
+  async getUserDetail(userId, params = {}) {
+    return unwrap(
+      await apiClient.get(`/api/admin/users/${userId}`, { params }),
+      null,
+    );
+  },
   async updateUserRole(userId, role) {
     return unwrap(
       await apiClient.patch(`/api/admin/users/${userId}/role`, { role }),
@@ -67,15 +73,19 @@ export const adminService = {
       null,
     );
   },
-  async deleteQuestion(questionId) {
+  async deleteQuestion(questionId, payload = {}) {
     return unwrap(
-      await apiClient.delete(`/api/admin/questions/${questionId}`),
+      await apiClient.delete(`/api/admin/questions/${questionId}`, {
+        data: payload,
+      }),
       null,
     );
   },
-  async deleteAnswer(answerId) {
+  async deleteAnswer(answerId, payload = {}) {
     return unwrap(
-      await apiClient.delete(`/api/admin/answers/${answerId}`),
+      await apiClient.delete(`/api/admin/answers/${answerId}`, {
+        data: payload,
+      }),
       null,
     );
   },

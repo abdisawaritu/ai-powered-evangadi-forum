@@ -37,10 +37,14 @@ export default function Sidebar({
   const navigate = useNavigate();
   const { user } = useAuth();
   const navItems =
-    user?.role === "admin"
+    user?.role === "admin" || user?.role === "moderator"
       ? [
           ...NAV_ITEMS,
-          { icon: ShieldCheck, label: "Administration", path: "/admin" },
+          {
+            icon: ShieldCheck,
+            label: user?.role === "moderator" ? "Moderation" : "Administration",
+            path: "/admin",
+          },
         ]
       : NAV_ITEMS;
 

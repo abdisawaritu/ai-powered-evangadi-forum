@@ -7,9 +7,13 @@ process.env.JWT_SECRET ||= "admin-security-test-secret";
 const { db } = await import("../db/config.js");
 const { mainRouter } = await import("../src/api/routes.js");
 const { errorHandler } = await import("../src/middleware/error-handler.js");
-const { resolveAdminReportService, updateAdminUserAccountStateService } =
-  await import("../src/api/admin/service/admin.service.js");
-const { ForbiddenError } = await import("../src/utils/errors/index.js");
+const {
+  resolveAdminReportService,
+  updateAdminUserAccountStateService,
+  getAdminUserDetailService,
+} = await import("../src/api/admin/service/admin.service.js");
+const { ForbiddenError, NotFoundError } =
+  await import("../src/utils/errors/index.js");
 const jwt = (await import("jsonwebtoken")).default;
 const bcrypt = (await import("bcryptjs")).default;
 
@@ -21,8 +25,10 @@ const server = app.listen(0, "127.0.0.1");
 await new Promise((resolve) => server.once("listening", resolve));
 
 const originalExecute = db.execute;
+const originalGetConnection = db.getConnection;
 after(async () => {
   db.execute = originalExecute;
+  db.getConnection = originalGetConnection;
   await new Promise((resolve) => server.close(resolve));
   await db.end();
 });
@@ -76,7 +82,7 @@ const fakeExecute = async (rawSql, params = []) => {
   if (/^(INSERT|UPDATE|DELETE)/.test(sql)) {
     writes.push({ sql, params });
     // Apply account status changes so later requests see them.
-    if (/^UPDATE users SET account_status ?= ?\?/.test(sql)) {
+    if (/^UPDATE users SET account_status\s*=\s*\?/i.test(sql)) {
       const [status, until, , id] = params;
       Object.assign(users.get(id), {
         account_status: status,
@@ -89,7 +95,9 @@ const fakeExecute = async (rawSql, params = []) => {
 
   if (
     sql.startsWith("SELECT user_id FROM users WHERE user_id = ?") ||
-    sql.startsWith("SELECT account_status, suspended_until, email_verified_at, token_version FROM users") ||
+    sql.startsWith(
+      "SELECT account_status, suspended_until, email_verified_at, token_version FROM users",
+    ) ||
     sql.startsWith("SELECT role, account_status FROM users") ||
     sql.startsWith("SELECT user_id, role, account_status FROM users") ||
     sql.startsWith("SELECT user_id, first_name, last_name, email, role")
@@ -106,6 +114,60 @@ const fakeExecute = async (rawSql, params = []) => {
   if (sql.startsWith("SELECT answer_id FROM answers")) {
     return [Number(params[0]) === 5 ? [{ answer_id: 5 }] : []];
   }
+  if (
+    sql.startsWith(
+      "SELECT answer_id, moderation_status, is_deleted FROM answers",
+    )
+  ) {
+    return [
+      Number(params[0]) === 5
+        ? [{ answer_id: 5, moderation_status: "visible", is_deleted: 0 }]
+        : [],
+    ];
+  }
+  if (
+    sql.includes(
+      "COUNT(*) AS total FROM users WHERE role='admin' AND account_status='active'",
+    )
+  ) {
+    const total = [...users.values()].filter(
+      (user) => user.role === "admin" && user.account_status === "active",
+    ).length;
+    return [[{ total }]];
+  }
+  if (sql.startsWith("SELECT question_id, question_hash, title, content")) {
+    return [[]];
+  }
+  if (sql.startsWith("SELECT a.answer_id, a.question_id, a.content")) {
+    return [[]];
+  }
+  if (sql.includes("COUNT(*) AS total FROM moderation_audit_logs l")) {
+    return [[{ total: 1 }]];
+  }
+  if (sql.startsWith("SELECT l.log_id, l.actor_id, l.target_type")) {
+    return [
+      [
+        {
+          log_id: 1,
+          actor_id: ADMIN,
+          target_type: "user",
+          target_id: params[0],
+          action_type: "account_suspended",
+          note: "Repeated policy violations",
+          metadata: { previousValue: "active", newValue: "suspended" },
+          created_at: new Date(0),
+          actor_first_name: "Test",
+          actor_last_name: "Admin",
+          actor_role: "admin",
+        },
+      ],
+    ];
+  }
+  if (sql.startsWith("SELECT r.report_id, r.target_type, r.target_id")) {
+    return [[]];
+  }
+  if (sql.includes("COUNT(*) AS total FROM reports r")) {
+    return [[{ total: 1 }]];
   if (sql.startsWith("SELECT question_id, user_id FROM questions")) {
     const row = questions.get(params[0]);
     return [row ? [row] : []];
@@ -118,6 +180,14 @@ const fakeExecute = async (rawSql, params = []) => {
 };
 
 beforeEach(() => {
+  db.execute = fakeExecute;
+  db.getConnection = async () => ({
+    beginTransaction: async () => {},
+    execute: fakeExecute,
+    commit: async () => {},
+    rollback: async () => {},
+    release: () => {},
+  });
   users = new Map([
     [ADMIN, account(ADMIN, "admin")],
     [MODERATOR, account(MODERATOR, "moderator")],
@@ -135,7 +205,6 @@ beforeEach(() => {
   ]);
   queries = [];
   writes = [];
-  db.execute = fakeExecute;
 });
 
 // A token as it would have been issued while the account was still active.
@@ -184,7 +253,7 @@ const ADMIN_PROTECTED = {
 test("moderator cannot ban or suspend an administrator through report review", async () => {
   for (const [action, extra] of [
     ["ban", {}],
-    ["suspend", { suspensionDays: 7 }],
+    ["suspend", { suspensionDays: 7, note: "Policy violation" }],
   ]) {
     const res = await review(MODERATOR, action, extra);
     assert.equal(res.status, 403, action);
@@ -250,7 +319,10 @@ test("moderator can still ban or suspend a regular user", async () => {
   ]) {
     users.get(USER).account_status = "active";
     reports.set(1, userReport(USER));
-    const res = await review(MODERATOR, action, { suspensionDays: 7 });
+    const res = await review(MODERATOR, action, {
+      suspensionDays: 7,
+      note: "Repeated policy violations",
+    });
     assert.equal(res.status, 200, action);
     assert.equal(users.get(USER).account_status, expected);
   }
@@ -258,7 +330,7 @@ test("moderator can still ban or suspend a regular user", async () => {
 
 test("administrator keeps both ways of moderating accounts", async () => {
   const viaReport = await review(OTHER_ADMIN, "ban");
-  assert.equal(viaReport.status, 200);
+  assert.equal(viaReport.status, 200, JSON.stringify(viaReport.body));
   assert.equal(users.get(ADMIN).account_status, "banned");
 
   const reactivate = await setAccountState(OTHER_ADMIN, ADMIN, {
@@ -271,6 +343,7 @@ test("administrator keeps both ways of moderating accounts", async () => {
     const suspend = await setAccountState(ADMIN, target, {
       state: "suspended",
       suspensionDays: 3,
+      reason: "Policy violation",
     });
     assert.equal(suspend.status, 200);
     assert.equal(users.get(target).account_status, "suspended");
@@ -294,7 +367,60 @@ test("changing the status of a user that does not exist returns 404", async () =
 });
 
 // ---------------------------------------------------------------------------
-// 2. Answer moderation records the acting moderator
+// 2. User detail and moderation history endpoints
+// ---------------------------------------------------------------------------
+
+test("administrator can load a user detail with filtered moderation history", async () => {
+  const res = await request(
+    "GET",
+    "/admin/users/1?historyPage=1&historyLimit=20&historyFilter=suspension&reportPage=1&reportLimit=20",
+    {
+      token: tokenFor(ADMIN),
+    },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.profile.user_id, ADMIN);
+  assert.equal(
+    res.body.data.moderationHistory[0].action_type,
+    "account_suspended",
+  );
+  assert.equal(res.body.data.moderationMeta.currentPage, 1);
+  assert.equal(res.body.data.moderationMeta.limit, 20);
+  assert.equal(res.body.data.moderationMeta.totalItems, 1);
+  assert.equal(res.body.data.reportMeta.currentPage, 1);
+  assert.equal(res.body.data.reportMeta.limit, 20);
+  assert.equal(res.body.data.reportMeta.totalItems, 1);
+});
+
+test("moderator cannot load administrator-only user details", async () => {
+  const res = await request("GET", "/admin/users/1", {
+    token: tokenFor(MODERATOR),
+  });
+  assert.equal(res.status, 403);
+});
+
+test("invalid user-detail history filter is rejected", async () => {
+  const res = await request("GET", "/admin/users/1?historyFilter=warning", {
+    token: tokenFor(ADMIN),
+  });
+  assert.equal(res.status, 400);
+});
+
+test("missing user detail returns 404 from the service", async () => {
+  await assert.rejects(
+    getAdminUserDetailService({
+      userId: 404,
+      historyPage: 1,
+      historyLimit: 10,
+      historyFilter: "all",
+    }),
+    NotFoundError,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 3. Answer moderation records the acting moderator
 // ---------------------------------------------------------------------------
 
 test("answer moderation succeeds and records the acting moderator", async () => {
@@ -309,7 +435,7 @@ test("answer moderation succeeds and records the acting moderator", async () => 
       assert.deepEqual(res.body.data, { answerId: 5, action });
 
       const update = writes.find((w) => w.sql.startsWith("UPDATE answers"));
-      assert.deepEqual(update.params, [action, actor, action, action, "5"]);
+      assert.deepEqual(update.params, [action, actor, action, action, 5]);
 
       const audit = writes.find((w) =>
         w.sql.startsWith("INSERT INTO moderation_audit_logs"),
@@ -317,7 +443,7 @@ test("answer moderation succeeds and records the acting moderator", async () => 
       assert.deepEqual(audit.params.slice(0, 4), [
         actor,
         "answer",
-        "5",
+        5,
         `answer_${action}`,
       ]);
     }
@@ -334,7 +460,7 @@ test("moderating a missing answer returns 404 and writes nothing", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. Existing tokens follow the account's current status
+// 4. Existing tokens follow the account's current status
 // ---------------------------------------------------------------------------
 
 const HASH = "a".repeat(16);
