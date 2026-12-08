@@ -20,6 +20,8 @@ CREATE TABLE `users` (
     `suspension_reason` VARCHAR(255) NULL,
     `email_verified_at` TIMESTAMP NULL DEFAULT NULL, -- NULL = address not verified yet
     `token_version` INT NOT NULL DEFAULT 0, -- bumped on password reset to end old sessions
+    `avatar_url` VARCHAR(2048) NULL DEFAULT NULL,
+    `bio` VARCHAR(500) NULL DEFAULT NULL,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CHECK (`email` = LOWER(`email`)),
