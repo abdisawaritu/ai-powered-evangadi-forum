@@ -80,7 +80,6 @@ export default function ForgotPassword() {
     <AuthFlowShell
       title='Forgot your password?'
       subtitle="Enter your email address and we'll send you a link to reset it."
-      footer={backToSignIn}
     >
       <form className={authStyles.auth__form} onSubmit={handleSubmit} noValidate>
         <div className={authStyles.auth__inputGroup}>
@@ -119,6 +118,22 @@ export default function ForgotPassword() {
           {!sending && <ArrowRight size={16} className={authStyles.auth__buttonIcon} />}
         </button>
       </form>
+
+      {/* Both go to the combined /auth page; "Sign up" opens its register form. */}
+      <div className={flow.altLinks}>
+        <p className={flow.altLinksText}>
+          Already have an account?{' '}
+          <Link to='/auth' className={flow.footerLink}>
+            Log in
+          </Link>
+        </p>
+        <p className={flow.altLinksText}>
+          Don&apos;t have an account?{' '}
+          <Link to='/auth' state={{ mode: 'register' }} className={flow.footerLink}>
+            Sign up
+          </Link>
+        </p>
+      </div>
     </AuthFlowShell>
   );
 }

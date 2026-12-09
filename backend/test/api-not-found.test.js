@@ -47,11 +47,11 @@ test("existing routes still answer as before", async () => {
   assert.equal(profile.status, 401);
   assert.match(profile.headers.get("content-type"), /application\/json/);
 
-  // Validation on a real route still runs (no database call is needed).
+  // Translation needs a signed-in user, like the other protected routes.
   const translation = await fetch(`${BASE}/api/translations`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ targetLanguage: "fr", text: "hi" }),
   });
-  assert.equal(translation.status, 400);
+  assert.equal(translation.status, 401);
 });

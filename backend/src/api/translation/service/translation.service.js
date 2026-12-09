@@ -103,7 +103,11 @@ ${text}
   }
 }
 
-export async function translateTexts(texts, targetLanguage) {
+export async function translateTexts(
+  texts,
+  targetLanguage,
+  { timeLimitMs = TRANSLATION_TIME_LIMIT_MS } = {},
+) {
   const languageName = LANGUAGES[targetLanguage];
   if (!languageName) throw new Error("Unsupported target language");
 
@@ -111,17 +115,21 @@ export async function translateTexts(texts, targetLanguage) {
   const primaryModel = process.env.GEMINI_TEXT_MODEL || "gemini-3.8-flash";
   const fallbackModel = "gemini-3.6-flash";
 
+  // One limit for all attempts together, as for a single text: a provider call
+  // that never answers must not keep the request (and the user's page) waiting.
+  const signal = AbortSignal.timeout(timeLimitMs);
+
   let response;
   try {
-    response = await generateTranslation(primaryModel, prompt);
+    response = await generateTranslation(primaryModel, prompt, signal);
   } catch (error) {
     if (!isTemporaryProviderError(error)) throw error;
     await sleep(700);
     try {
-      response = await generateTranslation(primaryModel, prompt);
+      response = await generateTranslation(primaryModel, prompt, signal);
     } catch (retryError) {
       if (!isTemporaryProviderError(retryError)) throw retryError;
-      response = await generateTranslation(fallbackModel, prompt);
+      response = await generateTranslation(fallbackModel, prompt, signal);
     }
   }
 

@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { MessageSquare } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
+import { adminHeading } from "./adminHeading.js";
 import Navbar from "../Navbar/Navbar.jsx";
 import Sidebar from "../Sidebar/Sidebar.jsx";
 import Chat from "../../pages/Chat/Chat.jsx";
@@ -90,7 +91,7 @@ export default function Layout() {
     if (path === "/questions/ask") return "Ask a question";
     if (path.startsWith("/question/")) return "Discussion";
     if (path === "/rag-documents") return "Knowledge base";
-    if (path === "/admin") return "Administration";
+    if (path === "/admin") return adminHeading(user?.role).title;
     if (path === "/profile") return "Profile";
     return "Forum";
   };
@@ -108,8 +109,7 @@ export default function Layout() {
       return "Read the thread, review related topics, and reply with markdown if you can help.";
     if (path === "/rag-documents")
       return "Private PDF library: reader, semantic search, and AI answers with citations per document.";
-    if (path === "/admin")
-      return "Platform metrics, account management, content moderation, and audit activity.";
+    if (path === "/admin") return adminHeading(user?.role).subtitle;
     if (path === "/profile")
       return "View your community activity and update your public profile details.";
     return "";

@@ -23,6 +23,9 @@ export const createChatRateLimiter = ({
     DEFAULT_WINDOW_MS,
   ),
   now = Date.now,
+  // Wording of the 429 answer; other routes reuse this limiter with their own.
+  message = (seconds) =>
+    `You are sending messages too quickly. Please wait ${seconds} seconds and try again.`,
 } = {}) => {
   /** userId -> request times (ms) still inside the window, oldest first. */
   const hits = new Map();
@@ -56,11 +59,7 @@ export const createChatRateLimiter = ({
         Math.ceil((times[0] + windowMs - current) / 1000),
       );
       res.set("Retry-After", String(retryAfterSeconds));
-      return next(
-        new TooManyRequestsError(
-          `You are sending messages too quickly. Please wait ${retryAfterSeconds} seconds and try again.`,
-        ),
-      );
+      return next(new TooManyRequestsError(message(retryAfterSeconds)));
     }
 
     times.push(current);

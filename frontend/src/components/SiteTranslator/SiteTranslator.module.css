@@ -1,8 +1,11 @@
 .translator {
   position: fixed;
   z-index: 1000;
+  /* Top-right, so it never sits on the AI Assistant launcher (bottom-right).
+     SiteTranslator.jsx moves it just under the page header when there is one
+     (inline `top`); a position the person dragged it to is also inline. */
+  top: 0.75rem;
   right: 0.75rem;
-  bottom: 0.75rem;
   display: flex;
   width: min(19rem, calc(100vw - 1rem));
   flex-wrap: wrap;
@@ -130,13 +133,20 @@
 .error {
   position: absolute;
   right: 0;
-  bottom: 100%;
+  top: calc(100% + 0.35rem);
   max-width: 20rem;
   padding: 0.45rem;
   border-radius: 0.4rem;
   background: #fff;
   color: #b42318;
   box-shadow: 0 2px 10px #0002;
+}
+
+.notice {
+  flex: 1 0 100%;
+  margin: 0;
+  padding: 0 0.3rem 0.15rem;
+  color: #b42318;
 }
 
 .visuallyHidden {
@@ -152,19 +162,5 @@
 @media (max-width: 480px) {
   .translator {
     right: 0.5rem;
-    bottom: 0.5rem;
-  }
-}
-
-/* On pages with the AI Assistant launcher, sit just above it instead of on
-   top of it. Launcher sizes and offsets come from Chat.module.css. A position
-   the person dragged the panel to still wins (it is set inline). */
-:global(body:has([data-chat-widget])) .translator {
-  bottom: calc(1.25rem + 3.25rem + 0.75rem);
-}
-
-@media (max-width: 767px) {
-  :global(body:has([data-chat-widget])) .translator {
-    bottom: calc(0.75rem + 3.5rem + 0.5rem + env(safe-area-inset-bottom));
   }
 }

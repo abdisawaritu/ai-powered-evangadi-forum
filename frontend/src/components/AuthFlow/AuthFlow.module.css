@@ -3,8 +3,10 @@
 
 .flow {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 1.5rem;
   min-height: 100vh;
   padding: 2rem 1.5rem;
   background-color: var(--background);
@@ -27,22 +29,53 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 
+/* On a phone the site translator panel sits at the top right; leave it room
+   so it does not cover the brand. */
+@media (max-width: 767px) {
+  .flow {
+    justify-content: flex-start;
+    padding-top: 7rem;
+  }
+}
+
 @media (min-width: 768px) {
   .card {
     padding: var(--spacing-2xl);
   }
 }
 
+/* The brand sits above the card, outside it. */
+.brandHeader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 30rem;
+  text-align: center;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 1.5rem;
+  gap: 0.75rem;
   color: var(--text-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
   text-decoration: none;
   border-radius: var(--radius-sm);
+}
+
+.brandName {
+  font-size: var(--text-2xl);
+  font-weight: var(--font-bold, 700);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.brandTagline {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
 
 .brand:focus-visible {
@@ -54,11 +87,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  width: 2.75rem;
+  height: 2.75rem;
   color: white;
   background-color: var(--primary);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg, var(--radius-md));
 }
 
 .statusIcon {
@@ -157,6 +190,20 @@
 .footerLink:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+.altLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: -0.25rem;
+  text-align: center;
+}
+
+.altLinksText {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
 }
 
 .resend {

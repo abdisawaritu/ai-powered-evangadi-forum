@@ -1,6 +1,7 @@
 /**
  * AuthFlowShell: the page frame shared by the verify-email, forgot-password and
- * reset-password pages. `status` picks the round icon above the title:
+ * reset-password pages. The Evangadi Forum brand and a short description sit
+ * above the card, outside it. `status` picks the round icon above the title:
  * "busy" (spinner), "ok" or "bad". Messages that appear later belong in
  * <StatusMessage> so screen readers announce them.
  */
@@ -14,19 +15,25 @@ const ICONS = {
   bad: { Icon: TriangleAlert, className: flow['statusIcon--bad'], spin: false },
 };
 
+const BRAND_DESCRIPTION =
+  'A community where Evangadi learners ask questions, share knowledge, and help each other learn.';
+
 export default function AuthFlowShell({ title, subtitle, status = null, children, footer = null }) {
   const icon = status ? ICONS[status] : null;
 
   return (
     <main className={flow.flow}>
-      <div className={flow.card}>
+      <header className={flow.brandHeader}>
         <Link to='/' className={flow.brand}>
           <span className={flow.brandMark} aria-hidden>
-            <MessageSquare size={18} />
+            <MessageSquare size={24} />
           </span>
-          Evangadi Forum
+          <span className={flow.brandName}>Evangadi Forum</span>
         </Link>
+        <p className={flow.brandTagline}>{BRAND_DESCRIPTION}</p>
+      </header>
 
+      <div className={flow.card}>
         {icon && (
           <div className={`${flow.statusIcon} ${icon.className}`} aria-hidden>
             <icon.Icon size={24} className={icon.spin ? flow.spin : undefined} />
