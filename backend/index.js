@@ -2,8 +2,11 @@ import express from "express";
 import { db } from "./db/config.js";
 import { mainRouter } from "./src/api/routes.js";
 import { errorHandler } from "./src/middleware/error-handler.js";
-import cors from "cors";
 import { parseTrustProxy } from "./src/utils/trust-proxy.js";
+import {
+  createCorsMiddleware,
+  hasNoApprovedOrigin,
+} from "./src/utils/cors-origins.js";
 import {
   AVATAR_PUBLIC_PATH,
   avatarStatic,
@@ -18,9 +21,16 @@ const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 if (trustProxy !== false) app.set("trust proxy", trustProxy);
 
 // Middleware
-// Retry-After is not readable by the browser unless exposed; the frontend uses it
-// to tell people how long to wait after a rate-limit (429) answer.
-app.use(cors({ exposedHeaders: ["Retry-After"] }));
+// Only the approved frontend origin(s) may call the API from a browser (see
+// cors-origins.js: CORS_ALLOWED_ORIGINS / FRONTEND_URL). Local development
+// addresses are allowed unless NODE_ENV is "production".
+if (hasNoApprovedOrigin()) {
+  console.warn(
+    "No frontend origin is approved for CORS: set CORS_ALLOWED_ORIGINS (or FRONTEND_URL). " +
+      "Browsers will not be able to call this API.",
+  );
+}
+app.use(createCorsMiddleware());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
