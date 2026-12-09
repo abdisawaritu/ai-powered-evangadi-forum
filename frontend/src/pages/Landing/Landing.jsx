@@ -38,7 +38,7 @@ export default function Landing() {
 
   return (
     <div className={styles.landing}>
-      <header className={styles.landing__header}>
+      <header className={styles.landing__header} data-translator-anchor>
         <div className={styles.landing__headerInner}>
           <button
             type='button'

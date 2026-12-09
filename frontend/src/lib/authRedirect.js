@@ -18,6 +18,15 @@ export function isPublicPage(pathname) {
 }
 
 /**
+ * Which form the combined /auth page opens with: "register" when a link (such
+ * as "Sign up" on Forgot Password) asked for it through the navigation state,
+ * otherwise "login". Anything else is ignored.
+ */
+export function initialAuthMode(locationState) {
+  return locationState?.mode === 'register' ? 'register' : 'login';
+}
+
+/**
  * The page to open after a successful sign-in.
  * - After a deliberate logout: always Home, never the page they logged out from.
  * - After opening a protected link while signed out: that page.

@@ -2,11 +2,16 @@
 // Gemini SDK, which talks to a local fake server (no network, no real key).
 // Covers the existing behaviour only: validation, single and batch
 // translation, the retry and fallback on a temporary outage, and the generic
-// 503 answer when the provider fails.
+// 503 answer when the provider fails, plus who may translate: a signed-in
+// user only. The database is an in-memory stand-in. The per-user limit on the
+// route is in translation-rate-limit.test.js.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import express from "express";
+import { createChatMemoryDb } from "../test-support/chat-memory-db.js";
 import { startFakeGemini } from "../test-support/fake-gemini.js";
+
+process.env.JWT_SECRET ||= "translation-test-secret";
 
 const fake = await startFakeGemini();
 process.env.GOOGLE_GEMINI_BASE_URL = fake.url;
@@ -15,9 +20,19 @@ process.env.GEMINI_API_KEY = "fake-key-for-tests";
 const { db } = await import("../db/config.js");
 const { mainRouter } = await import("../src/api/routes.js");
 const { errorHandler } = await import("../src/middleware/error-handler.js");
-const { isSupportedLanguage } = await import(
+const { isSupportedLanguage, translateTexts, translateText } = await import(
   "../src/api/translation/service/translation.service.js"
 );
+const { createTranslationRateLimiter } = await import(
+  "../src/api/translation/translation.rateLimit.js"
+);
+const { TooManyRequestsError } = await import("../src/utils/errors/index.js");
+const jwt = (await import("jsonwebtoken")).default;
+
+// Users 1 to 3 are active, 4 is banned. The real database is never used.
+const mem = createChatMemoryDb({ users: [1, 2, 3, 4] });
+mem.state.accounts.set(4, "banned");
+mem.install(db);
 // Loading the database config reads .env; the default model is what is tested.
 delete process.env.GEMINI_TEXT_MODEL;
 
@@ -43,22 +58,110 @@ after(async () => {
   await db.end();
 });
 beforeEach(() => {
+  mem.reset();
   fake.requests.length = 0;
   fake.setMode("ok");
   fake.setReply("ሰላም");
   fake.setUnavailableFor(0);
 });
 
-const translate = async (body) => {
+const tokenFor = (id, options) =>
+  jwt.sign({ id, firstName: "Test", lastName: "User" }, process.env.JWT_SECRET, options);
+
+// By default the call is made by signed-in user 1; `authorization` overrides.
+const translate = async (body, { authorization = `Bearer ${tokenFor(1)}` } = {}) => {
   const res = await fetch(`${BASE}/api/translations`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(authorization ? { Authorization: authorization } : {}),
+    },
     body: JSON.stringify(body),
   });
-  return { status: res.status, json: await res.json() };
+  return { status: res.status, headers: res.headers, json: await res.json() };
 };
 
 const promptOf = (request) => request.body.contents[0].parts[0].text;
+
+describe("who may translate", () => {
+  const body = { text: "Hello", targetLanguage: "am" };
+
+  test("no token, a malformed header or a bad token is a 401 and never reaches Gemini", async () => {
+    for (const authorization of [
+      null,
+      "Basic abc",
+      "Bearer",
+      "Bearer not-a-token",
+      `Bearer ${jwt.sign({ id: 1 }, "some-other-secret")}`,
+    ]) {
+      const res = await translate(body, { authorization });
+      assert.equal(res.status, 401, String(authorization));
+      assert.equal(res.json.msg, "Authentication invalid");
+    }
+    // The batch form is protected the same way.
+    assert.equal((await translate({ texts: ["Hi"], targetLanguage: "am" }, { authorization: null })).status, 401);
+    // A refused request is not even validated: the answer does not depend on the body.
+    assert.equal((await translate({}, { authorization: null })).status, 401);
+    assert.equal(fake.requests.length, 0);
+  });
+
+  test("an expired token is a 401", async () => {
+    const expired = tokenFor(1, { expiresIn: -60 });
+    const res = await translate(body, { authorization: `Bearer ${expired}` });
+    assert.equal(res.status, 401);
+    assert.equal(fake.requests.length, 0);
+  });
+
+  test("a banned account is a 401, a signed-in user is served", async () => {
+    assert.equal((await translate(body, { authorization: `Bearer ${tokenFor(4)}` })).status, 401);
+    assert.equal(fake.requests.length, 0);
+    const ok = await translate(body);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.data.translatedText, "ሰላም");
+  });
+});
+
+describe("rate limiter", () => {
+  const run = (limiter, user) => {
+    const headers = {};
+    let outcome;
+    limiter({ user }, { set: (name, value) => (headers[name] = value) }, (error) => {
+      outcome = error || "next";
+    });
+    return { outcome, headers };
+  };
+
+  test("answers 429 with Retry-After and its own wording, per user", () => {
+    let now = 1_000_000;
+    const limiter = createTranslationRateLimiter({ limit: 2, windowMs: 60_000, now: () => now });
+    assert.equal(run(limiter, { id: 1 }).outcome, "next");
+    assert.equal(run(limiter, { id: 1 }).outcome, "next");
+
+    const blocked = run(limiter, { id: 1 });
+    assert.ok(blocked.outcome instanceof TooManyRequestsError);
+    assert.equal(blocked.outcome.statusCode, 429);
+    assert.equal(blocked.headers["Retry-After"], "60");
+    assert.match(blocked.outcome.message, /translating too quickly.*60 seconds/);
+    assert.equal(run(limiter, { id: 2 }).outcome, "next", "another user is not affected");
+
+    now += 60_001;
+    assert.equal(run(limiter, { id: 1 }).outcome, "next", "allowed again after the window");
+  });
+});
+
+describe("time limit", () => {
+  test("a batch that never gets an answer is stopped instead of hanging", async () => {
+    fake.setMode("hang");
+    const started = Date.now();
+    await assert.rejects(translateTexts(["Hello"], "am", { timeLimitMs: 150 }));
+    assert.ok(Date.now() - started < 3000, "stopped by the time limit");
+  });
+
+  test("a single text that never gets an answer is stopped too", async () => {
+    fake.setMode("hang");
+    await assert.rejects(translateText("Hello", "am", { timeLimitMs: 150 }));
+  });
+});
 
 describe("validation", () => {
   test("only en, am and om are supported", () => {

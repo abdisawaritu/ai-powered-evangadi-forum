@@ -71,7 +71,7 @@ export default function Navbar({
   };
 
   return (
-    <header className={styles.navbar}>
+    <header className={styles.navbar} data-translator-anchor>
       <div className={styles.navbar__lead}>
         {onToggleSidebar && (
           <button

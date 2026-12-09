@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bold,
@@ -40,6 +40,14 @@ import { reportService } from "../../services/report/report.service.js";
 import styles from "./QuestionDetails.module.css";
 import TranslatePost from "../../components/TranslatePost/TranslatePost.jsx";
 import useActionDialog from "../../components/ActionDialog/useActionDialog.jsx";
+import {
+  ANSWER_MIN_LENGTH,
+  QUESTION_CONTENT_MIN,
+  QUESTION_TITLE_MAX,
+  QUESTION_TITLE_MIN,
+  validateAnswerEdit,
+  validateQuestionEdit,
+} from "./editValidation.js";
 
 // The reasons the report API accepts, with the wording shown to people.
 const REPORT_REASONS = [
@@ -73,7 +81,6 @@ function ActionStatus({ status }) {
 }
 
 const QUESTION_HASH_PATTERN = /^[a-f0-9]{16}$/;
-const ANSWER_MIN_LENGTH = 20;
 // The answers page is kept in the address, so a refresh or a shared link
 // opens the same page (e.g. /question/<hash>?answersPage=2&answersLimit=20).
 const ANSWERS_PAGE_KEY = "answersPage";
@@ -190,6 +197,13 @@ function QuestionDetailsContent({ questionHash }) {
   const [editQuestionContent, setEditQuestionContent] = useState("");
   const [editingAnswerId, setEditingAnswerId] = useState(null);
   const [editAnswerContent, setEditAnswerContent] = useState("");
+  // Messages shown next to the edit fields (see editValidation.js).
+  const [questionEditErrors, setQuestionEditErrors] = useState({});
+  const [answerEditError, setAnswerEditError] = useState("");
+  const editFormId = useId();
+  const editTitleRef = useRef(null);
+  const editContentRef = useRef(null);
+  const editAnswerRef = useRef(null);
   const submitLockRef = useRef(false);
   const answerFitLockRef = useRef(false);
   const answerFitRequestRef = useRef(0);
@@ -546,6 +560,35 @@ function QuestionDetailsContent({ questionHash }) {
     }
   }
 
+  // Checks the edit first; the save itself (saveQuestionEdit) is unchanged.
+  function handleSaveQuestion(question) {
+    const errors = validateQuestionEdit({
+      title: editQuestionTitle,
+      content: editQuestionContent,
+    });
+    setQuestionEditErrors(errors);
+    if (errors.title) return editTitleRef.current?.focus();
+    if (errors.content) return editContentRef.current?.focus();
+    return saveQuestionEdit(question);
+  }
+
+  function cancelQuestionEdit() {
+    setQuestionEditErrors({});
+    setIsEditingQuestion(false);
+  }
+
+  function handleSaveAnswer(answerId) {
+    const message = validateAnswerEdit(editAnswerContent);
+    setAnswerEditError(message);
+    if (message) return editAnswerRef.current?.focus();
+    return saveAnswerEdit(answerId);
+  }
+
+  function cancelAnswerEdit() {
+    setAnswerEditError("");
+    setEditingAnswerId(null);
+  }
+
   async function deleteOwnQuestion() {
     setQuestionStatus(null);
     const deleted = await askDialog({
@@ -729,18 +772,130 @@ function QuestionDetailsContent({ questionHash }) {
           </header>
 
           {isEditingQuestion ? (
-            <div>
-              <input
-                value={editQuestionTitle}
-                onChange={(event) => setEditQuestionTitle(event.target.value)}
-                aria-label="Question title"
-              />
-              <textarea
-                value={editQuestionContent}
-                onChange={(event) => setEditQuestionContent(event.target.value)}
-                aria-label="Question content"
-              />
-            </div>
+            <form
+              className={styles.questionDetails__editForm}
+              aria-label="Edit question"
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleSaveQuestion(question);
+              }}
+              noValidate
+            >
+              <div className={styles.questionDetails__editField}>
+                <label
+                  htmlFor={`${editFormId}-title`}
+                  className={styles.questionDetails__editLabel}
+                >
+                  Title
+                </label>
+                <p
+                  id={`${editFormId}-title-help`}
+                  className={styles.questionDetails__editHelp}
+                >
+                  A short, specific summary ({QUESTION_TITLE_MIN} to{" "}
+                  {QUESTION_TITLE_MAX} characters).
+                </p>
+                <input
+                  id={`${editFormId}-title`}
+                  ref={editTitleRef}
+                  className={`${styles.questionDetails__editInput} ${
+                    questionEditErrors.title
+                      ? styles["questionDetails__editInput--invalid"]
+                      : ""
+                  }`}
+                  value={editQuestionTitle}
+                  maxLength={QUESTION_TITLE_MAX}
+                  onChange={(event) => {
+                    setEditQuestionTitle(event.target.value);
+                    setQuestionEditErrors((current) => ({
+                      ...current,
+                      title: undefined,
+                    }));
+                  }}
+                  aria-invalid={Boolean(questionEditErrors.title)}
+                  aria-describedby={`${editFormId}-title-help${
+                    questionEditErrors.title ? ` ${editFormId}-title-error` : ""
+                  }`}
+                />
+                {questionEditErrors.title && (
+                  <p
+                    id={`${editFormId}-title-error`}
+                    className={styles.questionDetails__editError}
+                    role="alert"
+                  >
+                    {questionEditErrors.title}
+                  </p>
+                )}
+              </div>
+
+              <div className={styles.questionDetails__editField}>
+                <label
+                  htmlFor={`${editFormId}-content`}
+                  className={styles.questionDetails__editLabel}
+                >
+                  Details
+                </label>
+                <p
+                  id={`${editFormId}-content-help`}
+                  className={styles.questionDetails__editHelp}
+                >
+                  Describe the problem and what you tried. Markdown is
+                  supported (at least {QUESTION_CONTENT_MIN} characters).
+                </p>
+                <div
+                  className={`${styles.questionDetails__editor} ${
+                    questionEditErrors.content
+                      ? styles["questionDetails__editor--invalid"]
+                      : ""
+                  }`}
+                >
+                  <textarea
+                    id={`${editFormId}-content`}
+                    ref={editContentRef}
+                    className={styles.questionDetails__editTextarea}
+                    value={editQuestionContent}
+                    onChange={(event) => {
+                      setEditQuestionContent(event.target.value);
+                      setQuestionEditErrors((current) => ({
+                        ...current,
+                        content: undefined,
+                      }));
+                    }}
+                    aria-invalid={Boolean(questionEditErrors.content)}
+                    aria-describedby={`${editFormId}-content-help${
+                      questionEditErrors.content
+                        ? ` ${editFormId}-content-error`
+                        : ""
+                    }`}
+                  />
+                </div>
+                {questionEditErrors.content && (
+                  <p
+                    id={`${editFormId}-content-error`}
+                    className={styles.questionDetails__editError}
+                    role="alert"
+                  >
+                    {questionEditErrors.content}
+                  </p>
+                )}
+              </div>
+
+              <div className={styles.questionDetails__editActions}>
+                <button
+                  type="button"
+                  className={styles.questionDetails__editCancel}
+                  onClick={cancelQuestionEdit}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={styles.questionDetails__submitAnswer}
+                >
+                  Save changes
+                </button>
+              </div>
+            </form>
           ) : (
             <>
               <h1 className={styles.questionDetails__title}>
@@ -754,24 +909,6 @@ function QuestionDetailsContent({ questionHash }) {
 
           <TranslatePost title={question.title} text={question.content} />
           <footer className={styles.questionDetails__questionActions}>
-            {isOwnQuestion && isEditingQuestion && (
-              <>
-                <button
-                  type="button"
-                  className={styles.questionDetails__secondaryButton}
-                  onClick={() => saveQuestionEdit(question)}
-                >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  className={styles.questionDetails__secondaryButton}
-                  onClick={() => setIsEditingQuestion(false)}
-                >
-                  Cancel
-                </button>
-              </>
-            )}
             {isOwnQuestion && !isEditingQuestion && (
               <>
                 <button
@@ -780,6 +917,7 @@ function QuestionDetailsContent({ questionHash }) {
                   onClick={() => {
                     setEditQuestionTitle(question.title);
                     setEditQuestionContent(question.content);
+                    setQuestionEditErrors({});
                     setIsEditingQuestion(true);
                   }}
                 >
@@ -939,13 +1077,78 @@ function QuestionDetailsContent({ questionHash }) {
                     </span>
                   </header>
                   {editingAnswerId === answer.id ? (
-                    <textarea
-                      value={editAnswerContent}
-                      onChange={(event) =>
-                        setEditAnswerContent(event.target.value)
-                      }
-                      aria-label="Edit answer"
-                    />
+                    <form
+                      className={styles.questionDetails__editForm}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        handleSaveAnswer(answer.id);
+                      }}
+                      noValidate
+                    >
+                      <div className={styles.questionDetails__editField}>
+                        <label
+                          htmlFor={`${editFormId}-answer-${answer.id}`}
+                          className={styles.questionDetails__editLabel}
+                        >
+                          Edit answer
+                        </label>
+                        <p
+                          id={`${editFormId}-answer-${answer.id}-help`}
+                          className={styles.questionDetails__editHelp}
+                        >
+                          Markdown is supported (at least {ANSWER_MIN_LENGTH}{" "}
+                          characters).
+                        </p>
+                        <div
+                          className={`${styles.questionDetails__editor} ${
+                            answerEditError
+                              ? styles["questionDetails__editor--invalid"]
+                              : ""
+                          }`}
+                        >
+                          <textarea
+                            id={`${editFormId}-answer-${answer.id}`}
+                            ref={editAnswerRef}
+                            className={styles.questionDetails__editTextarea}
+                            value={editAnswerContent}
+                            onChange={(event) => {
+                              setEditAnswerContent(event.target.value);
+                              setAnswerEditError("");
+                            }}
+                            aria-invalid={Boolean(answerEditError)}
+                            aria-describedby={`${editFormId}-answer-${answer.id}-help${
+                              answerEditError
+                                ? ` ${editFormId}-answer-${answer.id}-error`
+                                : ""
+                            }`}
+                          />
+                        </div>
+                        {answerEditError && (
+                          <p
+                            id={`${editFormId}-answer-${answer.id}-error`}
+                            className={styles.questionDetails__editError}
+                            role="alert"
+                          >
+                            {answerEditError}
+                          </p>
+                        )}
+                      </div>
+                      <div className={styles.questionDetails__editActions}>
+                        <button
+                          type="button"
+                          className={styles.questionDetails__editCancel}
+                          onClick={cancelAnswerEdit}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className={styles.questionDetails__submitAnswer}
+                        >
+                          Save changes
+                        </button>
+                      </div>
+                    </form>
                   ) : (
                     <div className={styles.questionDetails__content}>
                       <ReactMarkdown>{answer.content || ""}</ReactMarkdown>
@@ -964,25 +1167,6 @@ function QuestionDetailsContent({ questionHash }) {
                       </button>
                     )}
                     {isAuthoredByUser({ author: answer.author }, user) &&
-                      editingAnswerId === answer.id && (
-                        <>
-                          <button
-                            type="button"
-                            className={styles.questionDetails__secondaryButton}
-                            onClick={() => saveAnswerEdit(answer.id)}
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.questionDetails__secondaryButton}
-                            onClick={() => setEditingAnswerId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      )}
-                    {isAuthoredByUser({ author: answer.author }, user) &&
                       editingAnswerId !== answer.id && (
                         <>
                           <button
@@ -991,6 +1175,7 @@ function QuestionDetailsContent({ questionHash }) {
                             onClick={() => {
                               setEditingAnswerId(answer.id);
                               setEditAnswerContent(answer.content);
+                              setAnswerEditError("");
                             }}
                           >
                             Edit

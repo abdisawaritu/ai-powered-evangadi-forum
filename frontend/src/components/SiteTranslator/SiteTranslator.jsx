@@ -2,6 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronUp, Globe, Grip } from 'lucide-react';
 import { translateTexts } from '../../services/translation/translation.service.js';
+import { useAuth } from '../../contexts/AuthContext';
+import {
+  ANCHOR_SELECTOR,
+  POSITION_KEY,
+  SIGN_IN_MESSAGE,
+  defaultTop,
+  dropLegacyPositions,
+  readSavedPosition,
+  translationErrorMessage,
+} from './translatorModel.js';
 import styles from './SiteTranslator.module.css';
 
 const LANGUAGES = [
@@ -12,7 +22,6 @@ const LANGUAGES = [
 const MAX_CHARS = 12_000;
 const TRANSLATION_TIMEOUT_MS = 180_000;
 const LANGUAGE_KEY = 'siteTranslationLanguage';
-const POSITION_KEY = 'siteTranslatorPosition';
 
 function readLanguage() {
   const saved = localStorage.getItem(LANGUAGE_KEY);
@@ -20,12 +29,9 @@ function readLanguage() {
 }
 
 function readPosition() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(POSITION_KEY));
-    return Number.isFinite(saved?.x) && Number.isFinite(saved?.y) ? saved : null;
-  } catch {
-    return null;
-  }
+  // Positions saved before the panel moved to the top are dropped (once).
+  dropLegacyPositions(localStorage);
+  return readSavedPosition(localStorage);
 }
 
 function collectTranslationItems() {
@@ -90,6 +96,8 @@ function collectTranslationItems() {
 
 export default function SiteTranslator() {
   const location = useLocation();
+  const { isAuthenticated } = useAuth();
+  const signedOut = !isAuthenticated;
   const records = useRef([]);
   const generation = useRef(0);
   const dragStart = useRef(null);
@@ -100,6 +108,7 @@ export default function SiteTranslator() {
   const [error, setError] = useState('');
   const [retryCount, setRetryCount] = useState(0);
   const [position, setPosition] = useState(readPosition);
+  const [anchorTop, setAnchorTop] = useState(null);
   const positionRef = useRef(position);
 
   function restoreCurrentPage() {
@@ -128,8 +137,37 @@ export default function SiteTranslator() {
     setCollapsed(true);
   }
 
+  // Default spot: just under the page header (the navbar, or the landing
+  // header, which wraps to two rows on a phone). Measured, so it stays right
+  // when the header changes size. Pages without a header use the CSS default.
   useEffect(() => {
-    if (!language) return undefined;
+    const measure = () => {
+      // data-translator-anchor="mobile" only applies on a phone, where the
+      // sign-in page stacks its brand above the form.
+      const narrow = window.matchMedia('(max-width: 767px)').matches;
+      const header = [...document.querySelectorAll(ANCHOR_SELECTOR)].find(
+        (element) => narrow || element.dataset.translatorAnchor !== 'mobile',
+      );
+      setAnchorTop(defaultTop(header ? header.getBoundingClientRect().bottom : null));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(document.body);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [location.pathname]);
+
+  // Translating is for signed-in users only (the server refuses everyone else).
+  // On signing out, put the page back to its own text.
+  useEffect(() => {
+    if (signedOut) restoreCurrentPage();
+  }, [signedOut]);
+
+  useEffect(() => {
+    if (!language || signedOut) return undefined;
 
     const currentGeneration = ++generation.current;
     let stopped = false;
@@ -157,6 +195,7 @@ export default function SiteTranslator() {
         setError('Translation took too long and was stopped. Select Retry to try again.');
       }, TRANSLATION_TIMEOUT_MS);
       setBusy(true);
+      setError('');
       try {
         do {
           pending = false;
@@ -216,9 +255,12 @@ export default function SiteTranslator() {
         } while (pending && !stopped && generation.current === currentGeneration);
       } catch (requestError) {
         observer?.disconnect();
+        // Stop here: without this the panel's own "Translating…" text change
+        // would queue another request right after a failure.
+        pending = false;
         if (!stopped) setError(timedOut
           ? 'Translation took too long and was stopped. Select Retry to try again.'
-          : requestError.response?.data?.msg || requestError.message || 'Could not translate this page. Select Retry to try again.',
+          : translationErrorMessage(requestError),
         );
       } finally {
         window.clearTimeout(timeoutId);
@@ -249,14 +291,13 @@ export default function SiteTranslator() {
       window.clearTimeout(timeoutId);
       observer.disconnect();
     };
-  }, [language, location.pathname, location.search, location.hash, retryCount]);
+  }, [language, signedOut, location.pathname, location.search, location.hash, retryCount]);
 
   function startDrag(event) {
     if (event.target.closest('button, select')) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const panel = event.currentTarget.parentElement;
-    // Start from where the panel is drawn now; its default spot depends on CSS
-    // (it sits higher on pages with the AI Assistant launcher).
+    // Start from where the panel is drawn now; its default spot comes from CSS.
     const rect = panel.getBoundingClientRect();
     dragStart.current = {
       pointerX: event.clientX,
@@ -289,7 +330,7 @@ export default function SiteTranslator() {
   const activeLanguage = LANGUAGES.find(({ code }) => code === language);
   const panelStyle = position
     ? { left: position.x, top: position.y, right: 'auto', bottom: 'auto' }
-    : undefined;
+    : anchorTop !== null ? { top: anchorTop } : undefined;
 
   return (
     <aside
@@ -310,7 +351,7 @@ export default function SiteTranslator() {
           <Grip size={13} />
           <span className={styles.indicator}>
             <Globe size={14} />
-            <span>{error ? 'Translation failed' : activeLanguage ? `${activeLanguage.code.toUpperCase()} ${busy ? 'translating…' : 'translated'}` : 'Translate site'}</span>
+            <span>{signedOut ? 'Sign in to translate' : error ? 'Translation failed' : activeLanguage ? `${activeLanguage.code.toUpperCase()} ${busy ? 'translating…' : 'translated'}` : 'Translate site'}</span>
           </span>
           <button className={styles.collapseButton} type="button" onClick={() => setCollapsed(false)} aria-label="Open site translation controls">
             <ChevronUp size={14} />
@@ -339,12 +380,13 @@ export default function SiteTranslator() {
               {LANGUAGES.map((item) => <option key={item.code} value={item.code}>{item.name}</option>)}
             </select>
           </label>
-          <button className={styles.button} type="button" onClick={() => chooseLanguage(selectedLanguage)} disabled={busy || language === selectedLanguage}>
+          <button className={styles.button} type="button" onClick={() => chooseLanguage(selectedLanguage)} disabled={signedOut || busy || language === selectedLanguage}>
             {language ? 'Apply language' : 'Translate site'}
           </button>
           {language && <button className={styles.originalButton} type="button" onClick={showOriginal} disabled={busy}>Show original</button>}
-          {error && <p className={styles.error} role="alert">{error}</p>}
-          {error && <button className={styles.retryButton} type="button" onClick={() => { setError(''); setRetryCount((count) => count + 1); }}>Retry</button>}
+          {signedOut && <p className={styles.notice} role="status">{SIGN_IN_MESSAGE}</p>}
+          {!signedOut && error && <p className={styles.error} role="alert">{error}</p>}
+          {error && !signedOut && <button className={styles.retryButton} type="button" onClick={() => { setError(''); setRetryCount((count) => count + 1); }}>Retry</button>}
         </>
       )}
     </aside>

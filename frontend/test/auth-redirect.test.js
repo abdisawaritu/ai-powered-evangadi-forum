@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   HOME_PATH,
   isPublicPage,
+  initialAuthMode,
   isTokenExpired,
   postLoginPath,
 } from "../src/lib/authRedirect.js";
@@ -67,4 +68,13 @@ test("an unreadable token counts as expired", () => {
   for (const bad of [null, undefined, "", "old", "a.b", "a.%%%.c", token({ exp: "soon" })]) {
     assert.equal(isTokenExpired(bad, NOW), true, String(bad));
   }
+});
+
+test("initialAuthMode opens the register form only when a link asks for it", () => {
+  assert.equal(initialAuthMode({ mode: "register" }), "register");
+  for (const state of [undefined, null, {}, { mode: "login" }, { mode: "other" }, { from: { pathname: "/x" } }]) {
+    assert.equal(initialAuthMode(state), "login", JSON.stringify(state));
+  }
+  // The state a protected page leaves behind still sends people back to it.
+  assert.equal(postLoginPath({ mode: "register" }), HOME_PATH);
 });

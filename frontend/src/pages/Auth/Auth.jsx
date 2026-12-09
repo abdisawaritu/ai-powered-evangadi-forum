@@ -16,14 +16,16 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import ResendVerification from '../../components/AuthFlow/ResendVerification';
 import { validateNewPassword } from '../../services/auth/authPolicy';
-import { postLoginPath } from '../../lib/authRedirect';
+import { initialAuthMode, postLoginPath } from '../../lib/authRedirect';
 import styles from './Auth.module.css';
 
 export default function Auth() {
   const navigate = useNavigate();
   const location = useLocation();
   const { register, login } = useAuth();
-  const [isLogin, setIsLogin] = useState(true);
+  const [isLogin, setIsLogin] = useState(
+    () => initialAuthMode(location.state) === 'login',
+  );
   const [validationErrors, setValidationErrors] = useState({
     login: null,
     register: null,
@@ -183,6 +185,7 @@ export default function Auth() {
               className={styles.auth__infoBranding}
               onClick={() => navigate('/')}
               title='Go to Home'
+              data-translator-anchor='mobile'
               role='button'
               tabIndex={0}
               onKeyDown={e => {
