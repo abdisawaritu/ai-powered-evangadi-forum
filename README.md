@@ -375,6 +375,7 @@ source; set values for your own machine and never commit credentials:
 
 ```dotenv
 PORT=3777
+# Set NODE_ENV=production on the live server (see "CORS" below).
 
 DB_HOST=localhost
 DB_PORT=3306
@@ -403,13 +404,32 @@ MAIL_FROM_EMAIL=<sender-address-verified-in-brevo>
 MAIL_FROM_NAME=Evangadi Forum
 FRONTEND_URL=http://localhost:5173
 # Optional: VERIFY_TOKEN_TTL_MIN, RESET_TOKEN_TTL_MIN, AUTH_RATE_LIMIT_* , TRUST_PROXY
+
+# CORS (optional locally, required for production): the frontend address(es) that
+# may call the API from a browser. Falls back to FRONTEND_URL when empty.
+# CORS_ALLOWED_ORIGINS=https://forum.example.com
+
+# Profile picture folder (optional, default uploads/avatars)
+# AVATAR_UPLOAD_DIR=uploads/avatars
 ```
 
-The code defaults to MySQL port `8889` if `DB_PORT` is omitted; use the port
-configured by your MySQL installation (commonly `3306`). `PORT` defaults to
-`3777`. `JWT_SECRET` is required. Model and recommendation variables are
+`DB_PORT` is the MySQL port as a whole number and defaults to `3306` if omitted;
+use the port configured by your MySQL installation (the local MAMP setup in
+this project uses `8889`). `PORT` defaults to `3777`. `JWT_SECRET` is required. Model and recommendation variables are
 optional and have the defaults shown above. Never put `GEMINI_API_KEY` in the
 frontend environment or commit it to source control.
+
+**CORS.** Browsers only let the frontend read API answers if the API approves
+the frontend's address. `CORS_ALLOWED_ORIGINS` is a comma-separated list of
+addresses (`scheme://host[:port]`, no path), for example
+`https://forum.example.com`. If it is empty, the address in `FRONTEND_URL` is
+used. `*` is refused and stops the server at startup. When `NODE_ENV` is not
+`production`, any `http://localhost`, `http://127.0.0.1` or `http://[::1]`
+address is also allowed (any port), so local development needs no setting; in
+production those are refused. Other sites receive no CORS headers, so their
+browsers block the call. This does not replace sign-in: every protected route
+still needs a valid token, and requests without an `Origin` header (curl,
+server to server) are unaffected.
 
 Create `frontend/.env` from the provided example and configure the API base URL:
 
