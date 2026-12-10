@@ -22,7 +22,6 @@ import {
 import { useAuth } from "../../contexts/AuthContext";
 import { isAuthoredByUser } from "../../lib/utils";
 import Pagination from "../../components/Pagination/Pagination.jsx";
-import AnswerComments from "../../components/AnswerComments/AnswerComments.jsx";
 import {
   PAGE_SIZE_OPTIONS,
   lastPageFor,

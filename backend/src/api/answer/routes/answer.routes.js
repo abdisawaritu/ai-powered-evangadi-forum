@@ -13,11 +13,8 @@ import {
     updateAnswerValidation
 } from '../validations/answer.validations.js';
 import { authenticateUser } from '../../../middleware/authentication.js';
-import answerCommentRoutes from '../../answerComment/routes/answerComment.routes.js';
 
 const router = express.Router();
-
-router.use('/:answerId/comments', answerCommentRoutes);
 
 /**
  * @route POST /api/answers
