@@ -1264,11 +1264,6 @@ export const deleteAdminAnswerService = async ({
       [parsedId],
     );
     if (!rows.length) throw new NotFoundError("Answer not found");
-    // The answer's comments are deleted with it (ON DELETE CASCADE).
-    const commentRows = await tx.execute(
-      "SELECT COUNT(*) AS total FROM answer_comments WHERE answer_id=?",
-      [parsedId],
-    );
 
     await writeAuditLog({
       actorId,
@@ -1282,7 +1277,6 @@ export const deleteAdminAnswerService = async ({
         newValue: "permanently_deleted",
         action: "permanent_delete",
         confirmation: true,
-        deletedCommentCount: Number(commentRows[0]?.total || 0),
         ...authorMeta(rows[0].user_id),
       },
       executor: tx,

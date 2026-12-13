@@ -208,9 +208,6 @@ const fakeExecute = async (rawSql, params = []) => {
     if (row) return [[{ author_id: row.user_id }]];
     return [author[1] === "answers" && Number(params[0]) === 5 ? [{ author_id: USER }] : []];
   }
-  if (sql.startsWith("SELECT COUNT(*) AS total FROM answer_comments WHERE answer_id=?")) {
-    return [[{ total: 2 }]];
-  }
   if (sql.startsWith("SELECT q.question_id, q.question_hash")) return [[]];
   if (sql.startsWith("SELECT d.document_id, d.user_id, d.title")) {
     return [[{ document_id: 1, user_id: USER, title: "Guide", status: "ready" }]];
@@ -1055,6 +1052,18 @@ test("permanent deletion records the previous moderation state", async () => {
   assert.ok(writes.some((w) => w.sql.startsWith("DELETE FROM answers")));
 });
 
+// The comments feature was removed, so the schema has no answer_comments table.
+test("an administrator can permanently delete an answer without a comments table", async () => {
+  const res = await request("DELETE", "/admin/answers/5", {
+    token: tokenFor(ADMIN),
+    body: { confirmation: "PERMANENTLY DELETE", note: "Spam" },
+  });
+  assert.equal(res.status, 200);
+  assert.ok(!queries.some((sql) => sql.includes("answer_comments")));
+  assert.ok(!("deletedCommentCount" in auditWrites()[0].metadata));
+  assert.ok(writes.some((w) => w.sql.startsWith("DELETE FROM answers")));
+});
+
 test("moderators cannot permanently delete content", async () => {
   const res = await request("DELETE", "/admin/answers/5", {
     token: tokenFor(MODERATOR),
@@ -1192,7 +1201,6 @@ test("content audit entries carry the author, so history survives a permanent de
   assert.equal(del.status, 200);
   const [audit] = auditWrites();
   assert.equal(audit.metadata.authorId, USER);
-  assert.equal(audit.metadata.deletedCommentCount, 2);
 
   queries = [];
   await request("GET", `/admin/users/${USER}`, { token: tokenFor(ADMIN) });
