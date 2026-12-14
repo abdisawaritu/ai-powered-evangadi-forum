@@ -104,7 +104,7 @@ export default function Landing() {
                 <button
                   type='button'
                   className={styles.landing__btnPrimary}
-                  onClick={() => navigate('/auth')}
+                  onClick={() => navigate('/auth', { state: { mode: 'register' } })}
                 >
                   Create account
                 </button>
@@ -436,7 +436,7 @@ export default function Landing() {
                 <button
                   type='button'
                   className={styles.landing__btnPrimary}
-                  onClick={() => navigate('/auth')}
+                  onClick={() => navigate('/auth', { state: { mode: 'register' } })}
                 >
                   Create free account
                   <ArrowRight size={16} aria-hidden />
