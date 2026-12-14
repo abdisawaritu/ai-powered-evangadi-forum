@@ -1189,7 +1189,6 @@ function QuestionDetailsContent({ questionHash }) {
                         </>
                       )}
                   </footer>
-                  <AnswerComments answerId={answer.id} />
                 </article>
               ))}
             </div>

@@ -98,7 +98,8 @@ export default function TranslatePost({ title, text }) {
               )?.label
             }
           </p>
-          <div className={styles.text}>
+          {/* The site translator must not rewrite this into the site language. */}
+          <div className={styles.text} data-translate-control>
             {/* h3: the page already has its own h1 */}
             <ReactMarkdown components={{ h1: "h3" }}>
               {translation.translatedText}
