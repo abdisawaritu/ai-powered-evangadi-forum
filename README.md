@@ -1,342 +1,185 @@
 # Evangadi Forum
 
-## Table of Contents
+A question-and-answer forum for software learners, with AI assistance. Learners ask
+questions, answer each other, search past discussions by keyword or by meaning, and ask
+questions about their own PDF documents. Moderators and administrators keep the content safe.
 
-- [Evangadi Forum](#evangadi-forum)
-  - [Table of Contents](#table-of-contents)
-  - [Project Overview](#project-overview)
-  - [Key Features](#key-features)
-  - [Technology Stack](#technology-stack)
-  - [Project Architecture](#project-architecture)
-    - [Application flow](#application-flow)
-    - [Frontend routes](#frontend-routes)
-  - [Implemented Milestones](#implemented-milestones)
-  - [Backend API](#backend-api)
-    - [Database](#database)
-  - [Installation and Setup](#installation-and-setup)
-    - [Prerequisites](#prerequisites)
-    - [Install dependencies](#install-dependencies)
-    - [Create and initialize the database](#create-and-initialize-the-database)
-    - [Configure environment variables](#configure-environment-variables)
-  - [Running the Application](#running-the-application)
-  - [Testing](#testing)
-    - [Backend](#backend)
-    - [Frontend](#frontend)
-    - [Postman](#postman)
-  - [Known Limitations and Pending Work](#known-limitations-and-pending-work)
-  - [Future Development](#future-development)
+## Contents
 
-## Project Overview
+- [Overview](#overview)
+- [Features](#features)
+- [Technology stack](#technology-stack)
+- [Architecture](#architecture)
+- [Project structure](#project-structure)
+- [Getting started](#getting-started)
+- [Testing](#testing)
+- [API reference](#api-reference)
+- [How the main features behave](#how-the-main-features-behave)
+- [Deployment](#deployment)
+- [Limitations and incomplete work](#limitations-and-incomplete-work)
+- [Further documentation](#further-documentation)
 
-Evangadi Forum is a learner-focused technical Q&A application. It gives learners
-a place to post questions with useful context, find existing discussions, and
-share answers. Keyword search, similarity search, and optional AI writing
-assistance help users discover relevant discussions and improve drafts.
+## Overview
 
-The project addresses common learning-community problems: questions being hard
-to find again, repeated questions, incomplete problem descriptions, and answers
-that are difficult to associate with the original discussion.
+In a learning community, good answers are easy to lose: the same question is asked again,
+problems are described incompletely, and study material is scattered across files. Evangadi
+Forum addresses this with a searchable forum, optional AI help while writing questions and
+answers, and a private document library that answers questions from a learner's own PDFs.
 
-## Key Features
+The application is a React single-page app that talks to an Express REST API backed by MySQL.
+AI features use Google Gemini, and account emails are sent through Brevo.
 
-- **Authentication:** Register and sign in with email and password. Passwords
-  (8 characters to 72 bytes) are hashed on the backend, and protected API
-  requests use a JWT. New accounts must verify their email address before
-  they can sign in, and a forgotten password can be reset by email (see
-  [Email verification and password reset](#email-verification-and-password-reset)).
-- **Dashboard:** View the newest questions, reply counts, and loading, empty, or
-  error states.
-- **Question search:** Filter questions by keyword or use semantic search based
-  on question embeddings.
-- **My Questions:** View the signed-in user's questions.
-- **Question management:** Create a question, view its detail page and answers,
-  and navigate between related questions.
-- **Answers:** Submit answers to other users' questions. The backend rejects
-  attempts to answer one's own question.
-- **AI Draft Coach:** Request suggestions for a question draft. Suggestions are
-  presented for review and do not automatically replace the draft.
-- **AI Answer Fit:** Request an AI assessment of how well an answer draft
-  addresses its question. The assessment is guidance, not grading. Provider
-  errors leave the draft available for normal submission.
-- **Floating AI chatbot:** A programming assistant, available from a button on
-  every signed-in page, with saved conversations per user (see
-  [Floating AI chatbot](#floating-ai-chatbot)).
-- **Responsive interface:** The frontend uses CSS Modules and shared design
-  tokens. Reference designs are under `frontend/ui-designs/`.
+## Features
 
-## Technology Stack
+**Accounts**
 
-| Area | Technologies present in the project |
+- Registration and sign-in with email and password; the email address must be verified first.
+- Password reset by email, which also ends all existing sessions.
+- Profile page: name, short bio and profile picture.
+- Three roles (`user`, `moderator`, `admin`) and three account states (active, suspended, banned).
+
+**Questions and answers**
+
+- Post questions with Markdown and code; answer other people's questions.
+- Edit and delete your own questions and answers.
+- Home feed, "Your Topics" (your own questions), keyword search and pagination.
+- AI search by meaning, and related questions on each question page.
+
+**AI assistance**
+
+- *Draft Coach:* suggestions to improve a question before posting.
+- *Answer Fit:* a rating of how well an answer draft addresses the question (guidance, not grading).
+- *Chatbot:* a programming assistant available on every page of the signed-in area, with saved
+  conversations.
+
+**Knowledge Base (documents)**
+
+- Private PDF library with upload, preview and deletion.
+- Search by meaning inside one document or across several.
+- AI answers based on the selected documents, with page citations that open the PDF at that page.
+
+**Translation**
+
+- Translate the whole site, or a single question or answer, into Amharic, Afaan Oromo or English.
+
+**Moderation and administration**
+
+- Report a question or an answer.
+- Review reports, hide, restore or delete content, and read the audit log.
+- Administrators also manage users, roles and account states, see all uploaded documents in a
+  list, and can permanently delete content.
+
+## Technology stack
+
+| Area | Technology |
 |---|---|
-| Frontend | React, React DOM, React Router, Vite |
-| UI and presentation | CSS Modules, Framer Motion, Lucide React, React Markdown |
-| HTTP client | Axios |
-| Backend | Node.js (ES modules), Express |
-| Database | MySQL, accessed with `mysql2/promise` |
-| Authentication and validation | `jsonwebtoken`, `bcryptjs`, `express-validator` |
-| AI integration | Google GenAI SDK (`@google/genai`) for text generation and embeddings |
-| Other backend dependencies | `cors`, `dotenv`, `http-status-codes`, `multer`, `pdf-parse` |
-| Development and verification | npm scripts, ESLint, Vite build, Node's built-in test runner, Postman collection |
+| Frontend | React 19, React Router 7, Vite 8, CSS Modules |
+| Frontend libraries | Axios, React Markdown, Framer Motion, Lucide icons |
+| Backend | Node.js (ES modules), Express 5 |
+| Database | MySQL, through `mysql2` |
+| Security | `jsonwebtoken` (JWT), `bcryptjs`, `express-validator`, CORS allow-list |
+| Files | `multer` for uploads, `pdf-parse` for PDF text |
+| AI | Google Gemini through `@google/genai` (text generation and embeddings) |
+| Email | Brevo transactional email API |
+| Testing and quality | Node's built-in test runner, ESLint |
 
-`multer` and `pdf-parse` are listed as backend dependencies, but document/RAG
-API routes are not currently wired into the backend.
-
-## Project Architecture
-
-The repository has separate frontend and backend packages; run npm commands
-from the relevant package directory.
+## Architecture
 
 ```text
-AI-powered-Evangadi-Forum-I/
-├── backend/
-│   ├── db/
-│   │   ├── config.js
-│   │   └── schema.sql
-│   ├── postman/
-│   │   ├── Evangadi_Milestone2_Collection.json
-│   │   ├── Evangadi_Milestone2_Environment.json
-│   │   └── POSTMAN_TESTING_GUIDE.md
-│   ├── src/
-│   │   ├── api/
-│   │   │   ├── auth/          # Registration and login
-│   │   │   ├── question/      # Questions, search, similarity, AI assistance
-│   │   │   ├── answer/        # Answer creation
-│   │   │   └── routes.js
-│   │   ├── middleware/        # JWT, validation, and error handling
-│   │   └── utils/errors/
-│   ├── test/                  # Node test-runner tests
-│   └── index.js               # Express startup and API mount
-└── frontend/
-    ├── index.html
-    ├── public/
-    ├── src/
-    │   ├── components/        # Footer, layout, navigation, route guard
-    │   ├── contexts/          # AuthContext
-    │   ├── pages/             # Landing, Auth, Dashboard, question flows
-    │   ├── services/          # Shared API client and auth/question/answer APIs
-    │   ├── styles/            # Shared page-state styles
-    │   ├── App.jsx
-    │   └── main.jsx
-    └── ui-designs/            # Reference UI screenshots
+ Browser (React + Vite)
+   pages -> services -> Axios client (adds the JWT)
+          |
+          |  HTTPS, JSON
+          v
+ Express API  (/api, /health, /uploads/avatars)
+   route -> authentication -> validation -> controller -> service
+          |                      |                      |
+          v                      v                      v
+       MySQL              Google Gemini              Brevo
+  (data, embeddings)    (text, embeddings)          (email)
+
+ Files on the server: uploads/rag (private PDFs), uploads/avatars (public pictures)
 ```
 
-### Application flow
+- **Authentication.** Login returns a JWT, which the frontend keeps in local storage and sends
+  as `Authorization: Bearer <token>`. On each protected request the server also checks the
+  database, so a ban, suspension or password reset takes effect immediately.
+- **AI search.** Gemini turns text into a 768-number *embedding*. Embeddings are stored as JSON
+  in MySQL and compared with cosine similarity in the Node process. No separate vector
+  database is used.
+- **Secrets.** Only the backend holds the Gemini, Brevo, database and JWT secrets.
 
-- `frontend/src/main.jsx` mounts the React application and global CSS.
-- `frontend/src/App.jsx` defines public routes (`/`, `/auth`) and protected
-  forum routes. Protected pages use the shared layout and `ProtectedRoute`.
-- `frontend/src/contexts/AuthContext.jsx` restores the user from local storage
-  and exposes login, registration, and logout actions.
-- `frontend/src/services/core/api.client.js` configures Axios, adds the stored
-  JWT to requests, and handles unauthorized responses.
-- Frontend page components call the question, answer, and authentication
-  services rather than calling backend endpoints directly.
-- `backend/index.js` loads environment configuration, verifies a database
-  connection, mounts `/api`, and installs the shared error handler.
-- `backend/src/api/routes.js` mounts the auth, question, and answer routers.
-  Controllers validate request data, call services, and return JSON responses.
+## Project structure
+
+```text
+.
+├── backend/
+│   ├── index.js              # Server start-up
+│   ├── db/
+│   │   ├── config.js         # MySQL connection pool
+│   │   ├── schema.sql        # Schema for a new database
+│   │   ├── migrations/       # Updates for an existing database
+│   │   ├── backfill-question-embeddings.js
+│   │   └── backfill-file-hashes.js
+│   ├── src/
+│   │   ├── api/              # auth, question, answer, rag, chat, translation,
+│   │   │                     # report, admin, profile, and routes.js
+│   │   ├── middleware/       # authentication, validation, rate limits, errors
+│   │   └── utils/            # email, CORS, pagination, error classes
+│   ├── test/                 # Automated tests
+│   └── test-support/         # In-memory database and fake Gemini/Brevo servers
+├── frontend/
+│   ├── index.html
+│   ├── .htaccess             # Apache/LiteSpeed rules for deployment
+│   ├── src/
+│   │   ├── App.jsx           # Routes
+│   │   ├── pages/            # One folder per screen
+│   │   ├── components/       # Layout, navigation, translator, document tools
+│   │   ├── contexts/         # AuthContext
+│   │   ├── services/         # API calls
+│   │   ├── lib/              # Small shared helpers
+│   │   └── styles/
+│   ├── test/                 # Automated tests
+│   └── ui-designs/           # Reference screenshots and diagrams
+└── docs/
+    └── MULTI_DOCUMENT_RAG.md
+```
 
 ### Frontend routes
 
-| Route | Access | Page |
+| Route | Access | Screen |
 |---|---|---|
 | `/` | Public | Landing page |
-| `/auth` | Public | Registration and login |
-| `/verify-email` | Public | Opened from the verification email (`?token=`); verifies the address, or offers a new link |
-| `/forgot-password` | Public | Asks for an email address and sends a reset link |
-| `/reset-password` | Public | Opened from the reset email (`?token=`); sets a new password |
-| `/dashboard` | Protected | Question feed and search |
-| `/my-questions` | Protected | Signed-in user's questions |
-| `/questions/ask` | Protected | Question creation and Draft Coach |
-| `/question/:questionHash` | Protected | Question, answers, similar questions, Answer Fit |
-| `/rag-documents` | Protected | Placeholder page; document/RAG workflows are not implemented |
-| `/chat` | Protected | Redirects to `/dashboard`. The assistant is the floating widget on every page; the route only keeps old links working. |
+| `/auth` | Public | Register and sign in |
+| `/verify-email`, `/reset-password` | Public | Opened from the emailed links |
+| `/forgot-password` | Public | Ask for a reset link |
+| `/dashboard` | Signed in | Question feed and search |
+| `/my-questions` | Signed in | Your own questions |
+| `/questions/ask` | Signed in | New question, with Draft Coach |
+| `/question/:questionHash` | Signed in | Question, answers, related questions |
+| `/rag-documents` | Signed in | Knowledge Base |
+| `/profile` | Signed in | Profile |
+| `/admin` | Moderator or admin | Moderation and administration |
+| `/chat` | Signed in | Redirects to `/dashboard`; the chatbot is a floating widget |
 
-## Implemented Milestones
-
-The current source implements the project foundation and the Milestone 2 forum
-workflows:
-
-1. **Project foundation:** React/Vite frontend, Express API, MySQL schema,
-   authentication context, route protection, and the shared API client.
-2. **Question and answer services:** Reusable frontend services match the
-   backend question and answer contracts.
-3. **Dashboard and search:** The feed uses backend question data; keyword and
-   semantic search are connected to their respective API endpoints.
-4. **My Questions:** The page requests the authenticated user's questions with
-   `mine=true`.
-5. **Question creation and Draft Coach:** Question creation uses backend
-   validation and the returned question hash. Draft Coach suggestions are
-   optional and do not automatically alter the user's text.
-6. **Question details and answers:** Details, similar-question navigation,
-   answer submission, self-answer rejection, and AI Answer Fit are connected.
-7. **Integration and UI polish:** Error/loading states and API contracts were
-   reviewed; the landing and authenticated layouts use a shared responsive
-   footer.
-
-## Backend API
-
-All API paths are mounted under `/api`. Protected endpoints require:
-
-```http
-Authorization: Bearer <JWT>
-```
-
-Registration, login and the email verification / password reset endpoints are
-public. The JWT is returned by login and stored by the frontend in local
-storage. Registration does not automatically sign the user in, and login is
-refused (`403`, code `EMAIL_NOT_VERIFIED`) until the email address is verified.
-
-| Method and path | Access | Purpose and request |
-|---|---|---|
-| `POST /api/auth/register` | Public | Register with JSON `{ "firstName", "lastName", "email", "password" }`. Names must be at least 3 characters; password 8 characters to 72 bytes. Returns `201`, a user object (no token) and `verificationEmailSent` (`false` when the email could not be sent; the account still exists and the link can be requested again). |
-| `POST /api/auth/login` | Public | Login with `{ "email", "password" }`. Returns `200` with `user` and `token`. `403` with `code: "EMAIL_NOT_VERIFIED"` (and no token) when the email is not verified yet; the password is checked first, so this reveals nothing to someone who does not know it. |
-| `POST /api/auth/verify-email` | Public | `{ "token" }` from the emailed link. `200` when verified; `400` with `code: "TOKEN_INVALID"` for any link that is unknown, expired or already used. Limited per client address. |
-| `POST /api/auth/resend-verification` | Public | `{ "email" }`. Always `200` with the same message whether or not the address has an account. Limited per address and per client address. |
-| `POST /api/auth/forgot-password` | Public | `{ "email" }`. Always `200` with the same message, like the endpoint above. |
-| `POST /api/auth/reset-password` | Public | `{ "token", "password" }`. `200` sets the new password and ends every existing session of the account; `400` `TOKEN_INVALID` for a bad link. Limited per client address. |
-| `GET /api/auth/me` | JWT | The current user, including `emailVerified`. |
-| `POST /api/questions` | JWT | Create a question with `{ "title", "content" }`. Title is 5–255 characters; content is at least 10. Returns `201` with the question in `data`. |
-| `GET /api/questions` | JWT | List newest questions. Optional query parameters: `search` for keyword matching and `mine=true` for the authenticated user's questions. Paginated (see [Pagination](#pagination)). Returns `data` and `meta`, which includes `summary` (`questions`, `replies`, `unanswered`, `yours`) for the whole filtered feed. |
-| `GET /api/questions/search` | JWT | Semantic search. Required `query` is at least 5 characters; optional `k` is 1–20 and `threshold` is 0–1. Returns matches in `data` and search details in `meta`. Paginated over at most `k` matches; the query's embedding is cached for 10 minutes, so changing page does not call Gemini again. |
-| `GET /api/questions/:questionHash` | JWT | Fetch a question and its answers. Hash must be 16 lowercase hexadecimal characters. Answers are paginated, oldest first. Returns `question`, `answers`, and `answersMeta`. |
-| `GET /api/answers` | JWT | Answers for `questionId`, newest first by default (`sortBy=oldest` reverses it). Paginated. |
-| `GET /api/admin/users`, `/questions`, `/answers`, `/reports`, `/audit-logs` | Admin or moderator (users: admin) | Paginated admin lists. Each also accepts `search` (up to 100 characters; not on audit logs), matched on the server across all records. |
-| `GET /api/questions/:questionHash/similar` | JWT | Find similar questions using the stored question embedding. Optional `k` is 1–20 and `threshold` is 0–1. Returns matches in `data` and details in `meta`. |
-| `POST /api/questions/draft-coach` | JWT | Generate question-draft suggestions with `{ "title", "content" }`; the question length rules apply. Returns `data.tips` (3–5 suggestions). |
-| `POST /api/questions/:questionHash/answer-fit` | JWT | Assess an answer draft with `{ "answerText" }`; text must be at least 20 characters. Returns `data.level` (`strong`, `partial`, or `weak`) and `data.note`. |
-| `POST /api/answers` | JWT | Create an answer with `{ "questionId", "content" }`; ID must be positive and content at least 20 characters. Returns `201` with the saved answer in `data`. A user cannot answer their own question. |
-| `POST /api/chat` | JWT | Ask the assistant `{ "message" (1–2000 characters), "sessionId" (optional, a positive integer) }`. Without `sessionId` a new conversation is created. Returns `data.sessionId` (a number), `data.reply` and `data.model`. Limited per user (see below). |
-| `GET /api/chat/sessions` | JWT | The user's conversations, newest first (latest 50). `includeArchived=true` also lists archived ones. |
-| `GET /api/chat/sessions/:sessionId/messages` | JWT | The newest 500 messages of a conversation, oldest first. |
-| `PATCH /api/chat/sessions/:sessionId` | JWT | Rename (`title`, 1–255 characters, kept on one line) and/or archive (`isArchived`). API only: the widget has no screen for it yet. |
-| `DELETE /api/chat/sessions/:sessionId` | JWT | Permanently delete a conversation and its messages. |
-| `GET /health` | JWT | Returns a status and timestamp. This health route is authenticated in the current backend. |
-
-### Pagination
-
-Lists that can grow take `page` (a positive integer, default 1) and `limit`
-(`10`, `20` or `50`, default 10). Anything else is a `400` with a `msg`. The
-response carries `meta` (`answersMeta` on the question route) with
-`currentPage`, `limit`, `totalItems`, `totalPages`, `hasNextPage` and
-`hasPreviousPage`. A page past the end returns the last page (check
-`currentPage`), and an empty result is page 1 of 0. Lists are ordered with a
-unique tie-breaker so a row never appears on two pages.
-
-On the website the Home feed (`?page=`, `?limit=`), My Questions, the answers
-on a question (`?answersPage=`, `?answersLimit=`) and every admin list except
-Documents are paginated; the page is kept in the address. The Documents tab
-reads the RAG library, which is not paginated.
-
-Typical status codes include `201` for creation, `400` for validation or
-business-rule errors, `401` for invalid/missing authentication, `403` for a
-forbidden or unverified account, `404` for a missing question, `429` when a
-rate limit is reached (with a `Retry-After` header), `500` for unhandled server errors, and `503` when a required
-AI service is unavailable. API errors use a JSON object with a `msg` field.
-
-### Floating AI chatbot
-
-The widget (`frontend/src/pages/Chat/`) talks to the `/api/chat` routes above.
-Every route needs a signed-in user, and a user can only read, continue, rename
-or delete their own conversations (another user's id answers `404`).
-
-- **Failed answers leave nothing behind.** The server asks Gemini first and
-  saves the conversation, the user's message and the reply in one transaction
-  only if an answer came back. A failed request (`503`: quota, timeout, empty or
-  blocked answer, outage) creates no conversation and no message, so a failed
-  message is never sent to Gemini as context later. The widget puts the text
-  back in the message box and offers **Retry**.
-- **Rate limit.** `POST /api/chat` only: `CHAT_RATE_LIMIT_MAX` messages (default
-  20) per user in `CHAT_RATE_LIMIT_WINDOW_MS` (default 10 minutes). Over the
-  limit the answer is `429` with a `Retry-After` header and a readable wait time.
-  Failed Gemini calls count too, rejected (invalid) requests do not. The count
-  is kept in the server's memory: it resets on restart, and with several server
-  processes each one counts on its own.
-- **What is sent to Gemini.** Only the text of the current conversation (the
-  last 12 saved messages plus the new one) and fixed instructions. The user's
-  name and other account details are not sent. The API key stays on the server
-  and is never logged or returned. Gemini is a third-party service, so users
-  should not type secrets into the chat.
-- **Retention.** Conversations are kept until the user deletes them (the
-  bin icon) or the account is deleted (database cascade). There is no automatic
-  expiry.
-- **Model.** `GEMINI_CHAT_MODEL` selects the chatbot's model; when empty it
-  falls back to `GEMINI_TEXT_MODEL`, which Draft Coach, Answer Fit and
-  translation also use. The server gives up on Gemini after `CHAT_AI_TIMEOUT_MS`
-  (default 45 s), before the browser's 60 s timeout.
-- **Widget behavior.** The history is loaded when the widget is opened, not on
-  every page load. **Minimize** (and `Esc`) hides the window and keeps the
-  conversation and typed text; **Close** also resets the window to a new chat
-  (saved conversations stay in the history list). A reply that arrives after
-  the person opened another conversation is saved but not shown in the wrong
-  one. On phones the widget is a full-screen modal dialog (focus is kept inside,
-  the page behind does not scroll).
-- **Database.** Apply `backend/db/migrations/006_chatbot.sql` to existing
-  databases (see `backend/db/migrations/README.md`).
-
-### Database
-
-`backend/db/schema.sql` defines:
-
-- `users`, `questions`, `answers`, and `question_vectors` for the forum.
-- `auth_tokens` for the one-time email-verification and password-reset links
-  (only a SHA-256 hash of each token is stored). `users` also has
-  `email_verified_at` and `token_version`.
-- `documents`, `document_chunks`, and `document_chunk_vectors` for a future
-  document/RAG workflow; those tables do not imply that corresponding API
-  functionality is complete.
-
-Question records and their vectors are written in one transaction. If embedding
-generation fails, question creation returns an unavailable-service error and
-does not persist the question.
-
-## Email verification and password reset
-
-- **Registration** creates the account, then emails a verification link. A mail
-  failure never fails registration; the user can ask for a new link.
-- **Tokens** are 32 random bytes, stored only as a SHA-256 hash, usable once,
-  and a newer token for the same purpose cancels the older one. Verification
-  links last 24 hours and reset links 30 minutes (environment variables can only
-  shorten these). Expiry is judged by the database clock.
-- **Sign-in** requires a verified email. Accounts that existed before this
-  feature were marked verified by migration 007, so they are unaffected.
-- **Password reset** sets the new password and raises the account's
-  `token_version`, so every JWT issued before the reset stops working. A
-  successful reset also verifies the address (the user proved they own the
-  mailbox).
-- **No account enumeration:** `forgot-password` and `resend-verification` answer
-  the same way for known, unknown, verified and banned addresses, and do the
-  lookup and mail send after replying, so response time does not reveal it.
-- **Rate limits** (in server memory, per process): 3 emails per address and 10
-  requests per client address per hour for the email-link endpoints (the client
-  limit also covers registration); 20 attempts per 15 minutes per client
-  address for submitting a token. The limits count `req.ip`, which ignores
-  `X-Forwarded-For` unless `TRUST_PROXY` is set.
-- **Frontend:** the emailed links open `/verify-email?token=...` and
-  `/reset-password?token=...`. The page reads the token once and removes it from
-  the address bar immediately; it is only sent in a request body and never
-  logged. `index.html` sets `<meta name="referrer" content="no-referrer">`; a
-  production host should also send `Referrer-Policy: no-referrer` as a header.
-- **Email** is sent through Brevo's transactional API (`BREVO_API_KEY`,
-  `MAIL_FROM_EMAIL` and `FRONTEND_URL` in `backend/.env`; see
-  `backend/.env.example`). `FRONTEND_URL` is the only source of link addresses.
-  Tests use a local fake of Brevo and never send real email.
-
-Applying the database change to an existing database: see
-`backend/db/migrations/README.md` (migration `007`, safe to run twice).
-
-## Installation and Setup
+## Getting started
 
 ### Prerequisites
 
-- Node.js and npm compatible with the installed Vite 8 release. The project was
-  last exercised with Node.js 24.
-- MySQL with permission to create the `evangadi_forum` database.
-- A Gemini API key for embedding and text-generation features. Keep it on the
-  backend only.
-- Optional: Postman to run the included Milestone 2 collection.
+- **Node.js** 20.19 or later in the 20.x line, 22.13 or later in the 22.x line, or 24+
+  (developed with Node.js 24).
+- **npm**.
+- **MySQL** (tested with 5.7.24).
+- **A Google Gemini API key** for the AI features.
+- **A Brevo API key and a verified sender address** for verification and reset emails.
 
-### Install dependencies
+Without a Gemini key the server still starts, but AI features do not work. Without Brevo,
+registration works but no email is sent; see
+[Create the first accounts](#4-create-the-first-accounts).
+
+### 1. Install dependencies
+
+There is no root package; install in each folder.
 
 ```bash
 cd backend
@@ -346,225 +189,396 @@ cd ../frontend
 npm install
 ```
 
-There is no root-level package manifest; install dependencies in both packages.
+### 2. Set up the database
 
-### Create and initialize the database
-
-Create the database first; `schema.sql` does not create or select a database.
-For example:
+**New database.** `schema.sql` does not create the database itself, so create it first. Run
+these from the project root in a terminal that supports `<` (Git Bash, macOS, Linux, or
+Windows Command Prompt, not PowerShell):
 
 ```bash
-mysql -u <mysql-user> -p -e "CREATE DATABASE evangadi_forum CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-mysql -u <mysql-user> -p evangadi_forum < backend/db/schema.sql
+mysql -u <user> -p -e "CREATE DATABASE evangadi_forum CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+mysql -u <user> -p evangadi_forum < backend/db/schema.sql
 ```
 
-On Windows, these commands can be run from Git Bash, or create the database and
-execute `backend/db/schema.sql` against it in MySQL Workbench.
+> **Warning:** `schema.sql` **drops and recreates** its tables. Never run it against a database
+> that holds data you want to keep.
 
-> **Warning:** `schema.sql` drops and recreates its tables. Import it only into
-> a new or disposable development database. Re-running it will delete existing
-> data in those tables.
+The schema creates two triggers, so the MySQL user needs the `TRIGGER` privilege. If binary
+logging is on, MySQL may also require `SUPER` or `log_bin_trust_function_creators = 1`.
 
-No seed-data script is included.
+A new database needs no migrations.
 
-### Configure environment variables
+Without the `mysql` command, create the database and import `schema.sql` in phpMyAdmin or
+MySQL Workbench instead.
 
-Create `backend/.env` locally. The backend environment example file currently
-does not contain a populated variable list. The following names are read by the
-source; set values for your own machine and never commit credentials:
+**Existing database.** Take a backup, then apply only the updates you are missing, in the
+order below. See [backend/db/migrations/README.md](backend/db/migrations/README.md) for details.
 
-```dotenv
-PORT=3777
-# Set NODE_ENV=production on the live server (see "CORS" below).
+Before you start:
 
-DB_HOST=localhost
-DB_PORT=3306
-DB_NAME=evangadi_forum
-DB_USER=<mysql-user>
-DB_PASS=<mysql-password>
+- `003` replaces `001` and `002`. Do not run it on a database that already has those changes;
+  it stops with "duplicate column" errors.
+- No migration creates the three document tables, and `005` needs them. If they are missing,
+  first run their `CREATE TABLE` statements from section 5 of `schema.sql`.
+- There is no `008` file in the repository. The migrations README still mentions it; skip it.
 
-JWT_SECRET=<long-random-secret>
-JWT_EXPIRES_IN=1d
+| Migration | Adds |
+|---|---|
+| `003_team_database_update.sql` | Roles, account states, moderation columns, audit log and reports |
+| `004_soft_delete_content.sql` | Soft delete for questions and answers |
+| `005_document_file_hash.sql` | Duplicate PDF detection |
+| `006_chatbot.sql` | Chatbot tables |
+| `007_email_verification_password_reset.sql` | Email verification and password reset |
+| `009_admin_moderation_hardening.sql` | Report review workflow |
+| `010_audit_append_only.sql` | Audit log protection (triggers) |
+| `011_audit_actor_restrict.sql` | Stops the deletion of a user from removing their audit entries |
+| `012_user_profile.sql` | Profile picture and bio |
 
-GEMINI_API_KEY=<server-side-gemini-api-key>
-GEMINI_EMBEDDING_MODEL=gemini-embedding-001
-GEMINI_TEXT_MODEL=gemini-3.8-flash
-RECOMMEND_K=5
-RECOMMEND_THRESHOLD=0.75
+### 3. Configure the environment
 
-# Floating chatbot (all optional; defaults shown)
-# GEMINI_CHAT_MODEL=            # empty: GEMINI_TEXT_MODEL is used
-CHAT_RATE_LIMIT_MAX=20
-CHAT_RATE_LIMIT_WINDOW_MS=600000
-CHAT_AI_TIMEOUT_MS=45000
+Copy the example files and fill in your own values. Never commit `.env` files.
 
-# Email verification and password reset (see "Email verification and password reset")
-BREVO_API_KEY=<brevo-api-key>
-MAIL_FROM_EMAIL=<sender-address-verified-in-brevo>
-MAIL_FROM_NAME=Evangadi Forum
-FRONTEND_URL=http://localhost:5173
-# Optional: VERIFY_TOKEN_TTL_MIN, RESET_TOKEN_TTL_MIN, AUTH_RATE_LIMIT_* , TRUST_PROXY
-
-# CORS (optional locally, required for production): the frontend address(es) that
-# may call the API from a browser. Falls back to FRONTEND_URL when empty.
-# CORS_ALLOWED_ORIGINS=https://forum.example.com
-
-# Profile picture folder (optional, default uploads/avatars)
-# AVATAR_UPLOAD_DIR=uploads/avatars
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 ```
 
-`DB_PORT` is the MySQL port as a whole number and defaults to `3306` if omitted;
-use the port configured by your MySQL installation (the local MAMP setup in
-this project uses `8889`). `PORT` defaults to `3777`. `JWT_SECRET` is required. Model and recommendation variables are
-optional and have the defaults shown above. Never put `GEMINI_API_KEY` in the
-frontend environment or commit it to source control.
+**Backend (`backend/.env`): needed to start**
 
-**CORS.** Browsers only let the frontend read API answers if the API approves
-the frontend's address. `CORS_ALLOWED_ORIGINS` is a comma-separated list of
-addresses (`scheme://host[:port]`, no path), for example
-`https://forum.example.com`. If it is empty, the address in `FRONTEND_URL` is
-used. `*` is refused and stops the server at startup. When `NODE_ENV` is not
-`production`, any `http://localhost`, `http://127.0.0.1` or `http://[::1]`
-address is also allowed (any port), so local development needs no setting; in
-production those are refused. Other sites receive no CORS headers, so their
-browsers block the call. This does not replace sign-in: every protected route
-still needs a valid token, and requests without an `Origin` header (curl,
-server to server) are unaffected.
+| Variable | Purpose |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME` | MySQL connection. `DB_PORT` defaults to `3306` (a local MAMP install often uses `8889`). |
+| `JWT_SECRET` | Long random string that signs login tokens. |
 
-Create `frontend/.env` from the provided example and configure the API base URL:
+**Backend: needed for features**
 
-```dotenv
-VITE_API_BASE_URL=http://localhost:3777
-```
+| Variable | Purpose |
+|---|---|
+| `GEMINI_API_KEY` | All AI features. |
+| `BREVO_API_KEY`, `MAIL_FROM_EMAIL` | Sending email. |
+| `FRONTEND_URL` | Email links, and the allowed browser origin. For local work: `http://localhost:5173`. |
 
-If the backend uses another port or host, update this URL. `api.client.js`
-defaults to `http://localhost:3777` when the variable is absent.
+**Backend: optional**
 
-## Running the Application
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `3777` | API port |
+| `NODE_ENV` | not set | Set to `production` on a live server |
+| `CORS_ALLOWED_ORIGINS` | `FRONTEND_URL` | Comma-separated frontend addresses; `*` is refused |
+| `TRUST_PROXY` | off | Set when the app runs behind a reverse proxy |
+| `JWT_EXPIRES_IN` | `1d` | Login lifetime |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model |
+| `GEMINI_TEXT_MODEL` | see note | Text model |
+| `GEMINI_CHAT_MODEL` | `GEMINI_TEXT_MODEL` | Model for the chatbot only |
+| `RECOMMEND_K`, `RECOMMEND_THRESHOLD` | `5`, `0.75` | AI search and related questions |
+| `RAG_UPLOAD_DIR` | `uploads/rag` | Private PDF folder |
+| `RAG_MAX_UPLOAD_MB`, `RAG_MAX_PDFS_PER_USER` | `10`, `20` | Upload limits |
+| `RAG_CHUNK_CHARS`, `RAG_CHUNK_OVERLAP` | `1000`, `150` | How document text is split (the example file sets `900`, `120`) |
+| `RAG_MAX_CHUNKS_PER_DOC`, `RAG_MIN_TEXT_CHARS` | `1000`, `50` | Document size and text requirements |
+| `RAG_SEARCH_THRESHOLD` | `0.45` | Minimum similarity for document search |
+| `AVATAR_UPLOAD_DIR` | `uploads/avatars` | Profile picture folder |
+| `CHAT_RATE_LIMIT_MAX`, `CHAT_RATE_LIMIT_WINDOW_MS` | `20`, `600000` | Chat messages per user per window |
+| `CHAT_AI_TIMEOUT_MS` | `45000` | Time limit for a chatbot answer |
+| `TRANSLATION_RATE_LIMIT_MAX`, `TRANSLATION_RATE_LIMIT_WINDOW_MS` | `60`, `600000` | Translation requests per user per window |
+| `MAIL_FROM_NAME`, `MAIL_TIMEOUT_MS`, `VERIFY_TOKEN_TTL_MIN`, `RESET_TOKEN_TTL_MIN`, `AUTH_RATE_LIMIT_*` | see `.env.example` | Email and account limits |
 
-Start MySQL first. In one terminal, start the backend:
+> **Note on `GEMINI_TEXT_MODEL`:** set it explicitly. When it is empty, features fall back to
+> different built-in models (`gemini-3.5-flash-lite` for Draft Coach, Answer Fit and the
+> chatbot; `gemini-3.8-flash` for translation and documents). The value in `.env.example` is a
+> good starting point. Model availability and quota depend on your Google account.
+
+**Frontend (`frontend/.env`)**
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_API_BASE_URL` | `http://localhost:3777` | Address of the API. It is fixed at build time. |
+
+### 4. Create the first accounts
+
+1. Start the application (next step), register, and click the link in the verification email.
+2. **Local development without Brevo:** verify the account by hand:
+
+   ```sql
+   UPDATE users SET email_verified_at = NOW() WHERE email = 'you@example.com';
+   ```
+
+3. **Make an administrator** (there is no screen for the first one), then sign out and in again:
+
+   ```sql
+   UPDATE users SET role = 'admin' WHERE email = 'you@example.com';
+   ```
+
+No demo or seed data is included.
+
+### 5. Run the application
+
+Start MySQL, then use two terminals.
 
 ```bash
 cd backend
-npm start
+npm run dev      # restarts on code changes; use "npm start" to run without that
 ```
-
-The server checks its MySQL connection before listening. The default API URL is
-`http://localhost:3777`.
-
-In another terminal, start the frontend:
 
 ```bash
 cd frontend
 npm run dev
 ```
 
-Open the local URL printed by Vite (normally `http://localhost:5173`). Sign up,
-then sign in; protected pages require a valid JWT.
+Open the address Vite prints (normally `http://localhost:5173`). Restart the backend after
+changing `backend/.env`.
 
-The backend package also has an `npm run dev` script, but it invokes `nodemon`,
-which is not declared or installed by the current backend package. `npm start`
-is the available script that uses Node directly.
+### Scripts
+
+| Folder | Command | Purpose |
+|---|---|---|
+| `backend` | `npm run dev` / `npm start` | Run the API |
+| `backend` | `npm test` | Run backend tests |
+| `backend` | `node db/backfill-question-embeddings.js [--apply]` | Rebuild missing question search data |
+| `backend` | `node db/backfill-file-hashes.js [--apply]` | Fingerprint PDFs uploaded before duplicate detection |
+| `frontend` | `npm run dev` | Development server |
+| `frontend` | `npm run build` / `npm run preview` | Production build and local preview |
+| `frontend` | `npm run lint` | ESLint |
+| `frontend` | `npm test` | Run frontend tests |
+
+Both backfill scripts only report what they would do unless `--apply` is given. They use the
+database in `backend/.env`, so take a backup before applying.
 
 ## Testing
-
-### Backend
-
-Run the Node built-in test suite:
 
 ```bash
 cd backend
 npm test
-```
 
-The tests cover question creation and transaction failures, answer creation and
-self-answer rejection, API validation/authentication, and AI service response
-handling. The suite uses controlled test dependencies; it does not prove live
-Gemini availability or a complete database-backed browser workflow.
-
-The chatbot tests (`test/chat*.test.js`) use an in-memory stand-in for the chat
-tables and a local fake Gemini server (both in `backend/test-support/`), so
-they never touch the real database or Gemini. The auth tests
-(`test/auth-*.test.js`, `mailer.test.js`, `error-codes.test.js`) work the same
-way with an in-memory users/tokens store and a local fake Brevo
-(`test-support/fake-brevo.js`): registration, verification, resend, forgot and
-reset, old-session invalidation, rate limits, concurrency and rollback. They
-cannot send real email. They cover saving, failed and
-slow answers, isolation, rename/archive/delete and the rate limit.
-
-### Frontend
-
-```bash
-cd frontend
+cd ../frontend
+npm test
 npm run lint
 npm run build
 ```
 
-The build checks production bundling. The lint script is present; check its
-output for existing source lint issues.
+At the time of writing, 608 backend and 208 frontend tests pass.
 
-`npm test` runs the Node built-in test runner (`node --test`) over
-`frontend/test/`. Those tests cover plain logic: pagination helpers, RAG upload
-errors and the chatbot's helpers (`chat-state.test.js`, `chat-errors.test.js`:
-conversation ids, the "late reply" guard, error messages, keyboard focus
-wrapping), and the auth pages' logic (`auth-policy`, `auth-errors`,
-`auth-url-token` and `auth-service` tests: password rules, error wording, token
-reading, and the service calls through a fake HTTP adapter). Components are not
-rendered in tests, so screens such as the chat widget and the verify / reset
-pages are checked in a browser.
+- **Backend tests** cover accounts and email links, rate limits, questions and answers,
+  moderation and admin security, documents, chat, translation and error handling. They use
+  in-memory database stand-ins and fake Gemini and Brevo servers, so they need no MySQL, API
+  keys or `.env` file.
+- **Frontend tests** cover plain logic (helpers, validation, error messages and service calls).
+  Screens are not rendered in tests, so check them by hand in a browser.
+- The tests do not prove that your real Gemini, Brevo or MySQL settings work. After setup,
+  register an account, post a question, run an AI search and upload a PDF.
 
-### Postman
+## API reference
 
-Import the collection and environment in `backend/postman/`. The guide at
-`backend/postman/POSTMAN_TESTING_GUIDE.md` explains ordering, required
-environment values, expected responses, and test data behavior. The collection
-creates users, questions, and answers that remain in the database; use only a
-disposable development database. Do not put Gemini credentials in Postman.
+All paths below start with `/api` unless shown otherwise. Errors are JSON with a `msg` field,
+sometimes with a `code` such as `EMAIL_NOT_VERIFIED` or `TOKEN_INVALID`.
 
-## Known Limitations and Pending Work
+Common status codes: `400` invalid request or rule broken, `401` not signed in, `403` not
+allowed or email not verified, `404` not found, `409` conflict, `429` rate limit (with
+`Retry-After`), `503` a required AI service is unavailable.
 
-- **Gemini availability:** Draft Coach, Answer Fit, question embeddings, and
-  semantic search depend on Gemini configuration and provider availability.
-  Provider outages, quota/rate limits, missing configuration, or malformed
-  provider output can result in `503` responses. AI results were not verified
-  against a live Gemini response as part of this documentation.
-- **Different timeout limits:** Answer Fit uses a 60-second frontend request
-  timeout and a 55-second Gemini request timeout. Other requests use the shared
-  10-second Axios default; Draft Coach does not override that frontend default.
-- **Question creation depends on embeddings:** A question is not saved when
-  embedding generation fails.
-- **RAG is incomplete:** `/rag-documents` is currently a placeholder page.
-  Although the schema includes document tables and the landing page describes
-  RAG concepts, no document upload, retrieval, or RAG API routes are mounted.
-- **Pagination limits:** Semantic search is paginated only over its best `k`
-  matches (at most 20), so it rarely spans more than two pages. The RAG
-  document library (also shown on the Admin Documents tab) is not paginated.
-- **Frontend automated tests:** They cover plain logic only. There is no
-  component-rendering test setup (no Vitest or Testing Library), so screens are
-  checked by hand or in a browser.
-- **Chatbot limits:** Rename and archive exist in the API only (no screen).
-  The history list shows the latest 50 conversations, and a conversation opens
-  with its newest 500 messages. The rate limit is per server process (see
-  above). Conversations are not exported or automatically expired. Real Gemini
-  answers depend on the configured key and quota.
-- **Branding asset:** The interface uses its existing MessageSquare icon and
-  Evangadi Forum text branding. An official Evangadi logo/fav-icon asset is not
-  included.
-- **Email delivery is untested against real Brevo** in the automated suites
-  (they use a fake). Verify it once by hand with your own key and a verified
-  sender before relying on it.
-- **Auth limits:** The rate limits are per server process (not shared between
-  instances). Sign-in itself has no brute-force limit. Registering an address
-  that already exists still answers "User already exists", which reveals that
-  the address is registered. The verification and reset links carry the token in
-  the query string, so the first page load is visible in the browser's history
-  until the page replaces it.
-- **Postman data persists:** The included collection creates synthetic users
-  and forum records and does not clean them up.
+`GET /health` (no `/api` prefix, no sign-in) returns the server status and time.
 
-## Future Development
+### Accounts
 
-Milestone 3 is planned, but the repository does not define its detailed scope.
-No Milestone 3 functionality is claimed as implemented here. Confirm its
-requirements before treating the placeholder RAG page or schema tables as
-finished features.
+| Method and path | Access | Purpose |
+|---|---|---|
+| `POST /auth/register` | Public | `{ firstName, lastName, email, password }`; names at least 3 characters, password 8 characters to 72 bytes |
+| `POST /auth/login` | Public | `{ email, password }`; returns the user and token |
+| `POST /auth/verify-email` | Public | `{ token }` |
+| `POST /auth/resend-verification` | Public | `{ email }`; always the same reply |
+| `POST /auth/forgot-password` | Public | `{ email }`; always the same reply |
+| `POST /auth/reset-password` | Public | `{ token, password }` |
+| `GET /auth/me` (also `/auth/current-user`) | Signed in | Current user |
+| `GET /profile`, `PATCH /profile` | Signed in | Read or update `firstName`, `lastName` (2–50), `bio` (500), `avatarUrl` |
+| `POST /profile/avatar`, `DELETE /profile/avatar` | Signed in | Upload (field `avatar`; JPG, PNG or WEBP up to 5 MB) or remove the picture |
+
+### Questions and answers
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /questions` | Signed in | List; optional `search`, `mine=true`, `page`, `limit` |
+| `POST /questions` | Signed in | `{ title (5–255), content (10+) }` |
+| `GET /questions/search` | Signed in | AI search: `query` (5+), optional `k` (1–20), `threshold` (0–1) |
+| `GET /questions/:questionHash` | Signed in | Question with its answers |
+| `PATCH` or `PUT /questions/:questionHash` | Owner | Edit |
+| `DELETE /questions/:questionHash` | Owner | Delete (soft delete) |
+| `GET /questions/:questionHash/similar` | Signed in | Related questions |
+| `POST /questions/draft-coach` | Signed in | `{ title, content }`; returns 3–5 tips |
+| `POST /questions/:questionHash/answer-fit` | Signed in | `{ answerText (20+) }`; returns `strong`, `partial` or `weak` with a note |
+| `POST /answers` | Signed in | `{ questionId, content (20+) }`; not on your own question |
+| `GET /answers` | **Public** | `questionId`, optional `sortBy=newest\|oldest`, pagination |
+| `GET /answers/:answerId` | **Public** | One answer |
+| `PATCH /answers/:answerId`, `DELETE /answers/:answerId` | Owner | Edit or soft delete |
+
+### Documents
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /rag/documents` | Signed in | Your documents |
+| `POST /rag/documents` | Signed in | Upload one PDF (field `file`) |
+| `GET /rag/documents/:documentId` | Owner | Document details and status |
+| `GET /rag/documents/:documentId/file` | Owner | The PDF file |
+| `DELETE /rag/documents/:documentId` | Owner | Delete document and file |
+| `GET /rag/documents/:documentId/search` | Owner | `query`, optional `k` (1–20) |
+| `POST /rag/documents/:documentId/query` | Owner | `{ query }`; AI answer with citations |
+| `POST /rag/search`, `POST /rag/query` | Owner | `{ documentIds (1–20), query (up to 2000), k }` |
+
+### Chat, translation and reports
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `POST /chat` | Signed in | `{ message (1–2000), sessionId? }` |
+| `GET /chat/sessions` | Signed in | Latest 50 conversations; `includeArchived=true` |
+| `GET /chat/sessions/:sessionId/messages` | Owner | Latest 500 messages |
+| `PATCH /chat/sessions/:sessionId` | Owner | Rename (`title`) or archive (`isArchived`) |
+| `DELETE /chat/sessions/:sessionId` | Owner | Delete the conversation |
+| `POST /translations` | Signed in | `{ text, targetLanguage }` or `{ texts, targetLanguage }`; `en`, `am`, `om`; up to 80 strings and 12,000 characters |
+| `POST /report` | Signed in | `{ targetType: question\|answer\|user, targetId, reason, description? }`; reasons: `spam`, `harassment`, `inappropriate`, `incorrect`, `duplicate`, `other` |
+| `GET /report/mine` | Signed in | Your reports |
+
+### Moderation and administration
+
+| Method and path | Access | Purpose |
+|---|---|---|
+| `GET /admin/overview` | Moderator, admin | Summary counts |
+| `GET /admin/questions`, `GET /admin/answers` | Moderator, admin | Content lists |
+| `PATCH /admin/questions/:questionId/moderation` | Moderator, admin | `{ action: visible\|hidden\|deleted, note? }` |
+| `PATCH /admin/answers/:answerId/moderation` | Moderator, admin | Same, for answers |
+| `GET /admin/reports` | Moderator, admin | Reports |
+| `PATCH /admin/reports/:reportId/review`, `.../release` | Moderator, admin | Claim, resolve, dismiss or release a report |
+| `GET /admin/audit-logs` | Moderator, admin | Audit log |
+| `GET /admin/users`, `GET /admin/users/:userId` | Admin | Users and their history |
+| `PATCH /admin/users/:userId/role` | Admin | `{ role }` |
+| `PATCH /admin/users/:userId/account-state` | Admin | `{ state, reason, suspensionDays }` |
+| `GET /admin/documents` | Admin | List of all documents |
+| `DELETE /admin/questions/:questionId`, `.../answers/:answerId` | Admin | Permanent delete, with confirmation and reason |
+
+### Pagination
+
+Paginated lists accept `page` (default 1) and `limit` (`10`, `20` or `50`; default 10). The
+response includes `meta` (`answersMeta` on the question route) with the current page and
+totals. A page past the end returns the last page.
+
+## How the main features behave
+
+### Email verification and password reset
+
+- Links are single-use and random; only a hash is stored. Verification links last 24 hours and
+  reset links 30 minutes.
+- A mail failure does not cancel a registration; the user can ask for a new link.
+- A password reset signs out every existing session.
+- "Forgot password" and "resend verification" reply the same way whether or not the address
+  has an account.
+
+### AI search and question embeddings
+
+- An embedding is made when a question is posted. If Gemini fails or does not answer within
+  15 seconds, **the question is still saved**. It appears in the feed and keyword search, but
+  not in AI search or related questions until it is rebuilt:
+
+  ```bash
+  cd backend
+  node db/backfill-question-embeddings.js           # report only
+  node db/backfill-question-embeddings.js --apply   # rebuild
+  ```
+
+### Knowledge Base
+
+- Only PDFs with selectable text are accepted; scanned images are not read.
+- Uploading the same PDF twice to one library is rejected.
+- A document's text is split into overlapping chunks, each with its own embedding. An answer is
+  built from the most relevant chunks and cites their pages. Check important answers against
+  the source.
+
+More detail: [docs/MULTI_DOCUMENT_RAG.md](docs/MULTI_DOCUMENT_RAG.md).
+
+### Chatbot
+
+- A conversation is saved only when the assistant answers, so a failed message leaves nothing
+  behind and can be retried.
+- Gemini receives fixed instructions and the recent messages of the current conversation, not
+  account details. Users should not type secrets into the chat.
+- Conversations are kept until the user deletes them or the account is removed from the database.
+
+### Translation
+
+- Requires sign-in. The page's visible text is sent to Gemini, **including other users' posts**.
+- Text typed into large text boxes and text without letters (such as counters) is not sent.
+- After a failed request, the site translator stops until you select **Retry**.
+
+### Moderation
+
+- A report moves from pending to under review, then to resolved or dismissed.
+- Moderators cannot review reports they filed. Only administrators can suspend or ban
+  moderators or change roles, and the last active administrator cannot be removed.
+- The audit log cannot be edited or deleted (database triggers).
+
+## Deployment
+
+The repository includes rules for shared hosting with Apache or LiteSpeed (for example
+cPanel). It has no Docker setup and no automated deployment pipeline.
+
+**Database**
+
+1. Create the database and import `schema.sql` (new) or apply migrations (existing).
+
+**Backend** (a Node.js application host)
+
+1. Upload `backend/` without `node_modules`, `.env` or local uploads.
+2. Run `npm install --omit=dev`.
+3. Set the environment variables, either in the host's control panel or in a new `.env` file
+   created on the server. Include `NODE_ENV=production`, `FRONTEND_URL` and, if needed,
+   `CORS_ALLOWED_ORIGINS` and `TRUST_PROXY`.
+4. Use `index.js` as the start file.
+5. Make sure the upload folders are writable and **kept between deployments**.
+
+**Frontend** (static hosting)
+
+1. Set `VITE_API_BASE_URL` to the public API address, then run `npm run build`.
+2. Upload the contents of `frontend/dist/` to the root of the domain.
+3. Upload `frontend/.htaccess` next to `index.html`. The build does not copy it, and without it
+   refreshing a page such as `/dashboard` returns "404". Review the file first: its opening PHP
+   block is specific to one hosting account.
+
+**Afterwards:** use HTTPS for both, open `/health` on the API, then register an account and
+follow the email link.
+
+> The `.zip` files in `backend/` and `frontend/` are old snapshots that do not include recent
+> fixes. Build and upload from the source instead.
+
+## Limitations and incomplete work
+
+**AI features**
+
+- All of them depend on Gemini. Quota limits (especially on free tiers) or outages cause errors.
+- **Editing a question does not rebuild its embedding**, so an edited question drops out of AI
+  search and related questions. The backfill script does not repair this case.
+- Missing embeddings are not rebuilt automatically.
+- Draft Coach reports itself unavailable if any suggestion returned by Gemini is 120 characters
+  or longer.
+- AI search compares every stored embedding in memory, which suits a small forum only.
+- No OCR for scanned PDFs; uploads are processed while the request waits.
+- Translations are machine-made and limited to three languages.
+
+**Security**
+
+- Reading answers through `GET /api/answers` needs no sign-in.
+- Login has no rate limit against password guessing.
+- Registering an existing email address says so, which reveals that it is registered.
+- Draft Coach, Answer Fit, AI search and document endpoints have no per-user rate limit.
+- Rate limits are kept in memory: they reset on restart and are not shared between servers.
+- The login token is kept in local storage. Logging out removes it from the browser but does
+  not cancel it on the server.
+
+**Not finished**
+
+- Chat rename and archive have no screen.
+- Reporting a *user*, and viewing your own reports, have no screen.
+- The email address cannot be changed; passwords are changed through "Forgot password".
+- The personal document library is not paginated.
+- No automated tests of rendered screens and no continuous integration.
+
+## Further documentation
+
+- [Database migrations](backend/db/migrations/README.md)
+- [Multi-document RAG](docs/MULTI_DOCUMENT_RAG.md)
+- UI reference screenshots: [frontend/ui-designs/](frontend/ui-designs/)
