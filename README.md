@@ -1,4 +1,4 @@
-# Evangadi Forum
+# AI  Powered  Evangadi Forum
 
 A question-and-answer forum for software learners, with AI assistance. Learners ask
 questions, answer each other, search past discussions by keyword or by meaning, and ask
