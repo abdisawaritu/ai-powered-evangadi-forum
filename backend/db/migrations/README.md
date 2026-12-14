@@ -67,6 +67,19 @@ node db/backfill-file-hashes.js --apply
 
 Documents whose PDF is missing, or that are not `ready`, are listed and keep an empty fingerprint, so duplicates of them are not detected.
 
+## Questions without search data
+
+A question is saved even when Gemini cannot make its embedding (for example over quota). It then
+shows in the question list and keyword search, but not in AI search or related questions, until its
+search data is made. From the `backend` folder, the first command only reports; the second writes:
+
+```bash
+node db/backfill-question-embeddings.js
+node db/backfill-question-embeddings.js --apply
+```
+
+It only handles questions whose search data is missing or unusable, and stops if the quota is used up.
+
 ## AI chatbot tables
 
 Existing databases must also apply:

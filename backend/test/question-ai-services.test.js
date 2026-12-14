@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { db } from '../db/config.js';
 import {
   assessAnswerAgainstQuestionService,
   generateQuestionDraftCoachService,
@@ -105,23 +106,32 @@ test('embedding generation reports missing configuration instead of fabricating 
   }
 });
 
-test('question creation rejects failed or malformed embeddings before database access', async () => {
+test('question creation embeds the normalised text and saves no vector when that fails', async (t) => {
   const calls = [];
-  await assert.rejects(
-    createQuestionWithVectorService(
-      {
-        title: 'Question title for embedding validation',
-        content: 'Question content that should be included in the embedding source.',
-        userId: 1,
-      },
-      async (text, taskType) => {
-        calls.push({ text, taskType });
-        return { vector: Array(768).fill(0), status: 'failed' };
-      },
-    ),
-    { statusCode: 503 },
+  const tables = [];
+  t.mock.method(db, 'getConnection', async () => ({
+    beginTransaction: async () => {},
+    commit: async () => {},
+    release: () => {},
+    execute: async (sql) => {
+      tables.push(sql.match(/INSERT INTO (\w+)/)[1]);
+      return [{ insertId: 1 }];
+    },
+  }));
+
+  await createQuestionWithVectorService(
+    {
+      title: 'Question title for embedding validation',
+      content: 'Question content that should be included in the embedding source.',
+      userId: 1,
+    },
+    async (text, taskType) => {
+      calls.push({ text, taskType });
+      return { vector: Array(768).fill(0), status: 'failed' };
+    },
   );
 
+  assert.deepEqual(tables, ['questions']);
   assert.deepEqual(calls, [
     {
       text: 'question title for embedding validation question content that should be included in the embedding source.',

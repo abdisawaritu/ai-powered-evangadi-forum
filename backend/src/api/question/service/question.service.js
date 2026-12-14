@@ -3,7 +3,6 @@ import { db, safeExecute } from "../../../../db/config.js";
 import {
   BadRequestError,
   NotFoundError,
-  ServiceUnavailableError,
 } from "../../../utils/errors/index.js";
 import {
   cosineSimilarity,
@@ -25,6 +24,37 @@ export {
   normalizeQuestionText,
   normalizeVectorSearchOptions,
   parseStoredEmbedding,
+};
+
+// Posting a question does not wait longer than this for its search data.
+const EMBEDDING_TIME_LIMIT_MS = 15_000;
+
+/**
+ * The embedding that lets AI search find a new question, or null if it cannot
+ * be made now. db/backfill-question-embeddings.js makes the missing ones later.
+ */
+const tryCreateEmbedding = async (sourceText, embeddingGenerator, timeLimitMs) => {
+  let timer;
+  try {
+    const result = await Promise.race([
+      embeddingGenerator(sourceText, "RETRIEVAL_DOCUMENT"),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Embedding request timed out")),
+          timeLimitMs,
+        );
+      }),
+    ]);
+    if (result?.status !== "ready" || !isValidEmbedding(result.vector)) {
+      throw new Error("Gemini returned an invalid question embedding");
+    }
+    return result.vector;
+  } catch (error) {
+    console.warn("Saving a question without search data:", error.message);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 // Query embeddings are kept briefly so paging through one search, or repeating
@@ -55,11 +85,13 @@ const getQueryEmbedding = async (queryText, embeddingGenerator) => {
 };
 
 /**
- * Creates a new question and automatically generates its vector embedding.
+ * Creates a new question and its vector embedding. If the embedding cannot be
+ * made, the question is still saved, without a question_vectors row.
  */
 export const createQuestionWithVectorService = async (
   { title, content, userId },
   embeddingGenerator = generateRequiredTextEmbedding,
+  { embeddingTimeLimitMs = EMBEDDING_TIME_LIMIT_MS } = {},
 ) => {
   const questionHash = crypto.randomBytes(8).toString("hex");
   const sourceText = normalizeQuestionText({ title, content });
@@ -73,19 +105,11 @@ export const createQuestionWithVectorService = async (
     VALUES (?, ?, ?, ?)
   `;
 
-  let embedding;
-  try {
-    const result = await embeddingGenerator(sourceText, "RETRIEVAL_DOCUMENT");
-    if (result?.status !== "ready" || !isValidEmbedding(result.vector)) {
-      throw new Error("Gemini returned an invalid question embedding");
-    }
-    embedding = result.vector;
-  } catch (error) {
-    console.error("Failed to generate question embedding:", error.message);
-    throw new ServiceUnavailableError(
-      "Question embedding is unavailable; the question was not created.",
-    );
-  }
+  const embedding = await tryCreateEmbedding(
+    sourceText,
+    embeddingGenerator,
+    embeddingTimeLimitMs,
+  );
 
   const connection = await db.getConnection();
   let transactionStarted = false;
@@ -103,12 +127,14 @@ export const createQuestionWithVectorService = async (
     ]);
     const questionId = questionResult.insertId;
 
-    await connection.execute(insertVectorSql, [
-      questionId,
-      sourceText,
-      JSON.stringify(embedding),
-      "ready",
-    ]);
+    if (embedding) {
+      await connection.execute(insertVectorSql, [
+        questionId,
+        sourceText,
+        JSON.stringify(embedding),
+        "ready",
+      ]);
+    }
 
     await connection.commit();
     transactionStarted = false;

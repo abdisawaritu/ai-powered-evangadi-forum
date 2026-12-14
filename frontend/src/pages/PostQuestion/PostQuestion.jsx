@@ -268,8 +268,8 @@ export default function PostQuestion() {
           </h2>
           <p className={styles.postQuestion__successText}>
             <strong>{createdQuestion.title}</strong> is posted and ready for
-            keyword search and embedding-based similarity. You can open the
-            thread or start another question.
+            keyword search. You can open the thread or start another
+            question.
           </p>
           <div className={styles.postQuestion__successActions}>
             <Link
