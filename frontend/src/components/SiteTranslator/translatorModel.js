@@ -37,6 +37,34 @@ export function readSavedPosition(storage) {
   }
 }
 
+/**
+ * Text with no letters in any script (live counters, dates, separators) has
+ * nothing to translate, and a counter would cost a request on every key press.
+ */
+export const needsTranslation = (text) => /\p{L}/u.test(text);
+
+/** New page text is translated once the page has been still this long. */
+export const CHANGE_DEBOUNCE_MS = 500;
+
+/** Runs `run` once, `delayMs` after the last `schedule()` call. */
+export function createDebouncer(run, delayMs, timers = globalThis) {
+  let timer = null;
+  const cancel = () => {
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
+  };
+  return {
+    cancel,
+    schedule() {
+      cancel();
+      timer = timers.setTimeout(() => {
+        timer = null;
+        run();
+      }, delayMs);
+    },
+  };
+}
+
 /** A page header the panel sits under (set as data-translator-anchor). */
 export const ANCHOR_SELECTOR = '[data-translator-anchor]';
 const GAP_PX = 12;

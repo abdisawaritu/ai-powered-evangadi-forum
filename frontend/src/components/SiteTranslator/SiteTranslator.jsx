@@ -5,10 +5,13 @@ import { translateTexts } from '../../services/translation/translation.service.j
 import { useAuth } from '../../contexts/AuthContext';
 import {
   ANCHOR_SELECTOR,
+  CHANGE_DEBOUNCE_MS,
   POSITION_KEY,
   SIGN_IN_MESSAGE,
+  createDebouncer,
   defaultTop,
   dropLegacyPositions,
+  needsTranslation,
   readSavedPosition,
   translationErrorMessage,
 } from './translatorModel.js';
@@ -39,8 +42,9 @@ function collectTranslationItems() {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
+      // A textarea's text is what the user typed, so it is never sent.
       if (!node.nodeValue?.trim() || !parent || parent.closest(
-        'script, style, noscript, code, pre, [contenteditable="true"], [data-translate-control], [data-translate-name]'
+        'script, style, noscript, code, pre, textarea, [contenteditable="true"], [data-translate-control], [data-translate-name]'
       )) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
@@ -177,6 +181,8 @@ export default function SiteTranslator() {
     let observer;
     let controller;
     let timeoutId;
+    // Page changes are collected for a moment and translated together.
+    const changes = createDebouncer(() => translateMissingNodes(), CHANGE_DEBOUNCE_MS);
     records.current = records.current.filter(({ node }) => node.isConnected);
 
     async function translateMissingNodes() {
@@ -192,6 +198,7 @@ export default function SiteTranslator() {
         pending = false;
         controller.abort();
         observer?.disconnect();
+        changes.cancel();
         setError('Translation took too long and was stopped. Select Retry to try again.');
       }, TRANSLATION_TIMEOUT_MS);
       setBusy(true);
@@ -213,7 +220,7 @@ export default function SiteTranslator() {
               (record) => record.node === item.node && record.attribute === item.attribute,
             ),
           ).map((item) => ({ ...item, original: item.read(), source: item.source() }))
-            .filter((item) => item.source.trim());
+            .filter((item) => needsTranslation(item.source));
           const batches = [];
           let batch = [];
           let size = 0;
@@ -255,6 +262,7 @@ export default function SiteTranslator() {
         } while (pending && !stopped && generation.current === currentGeneration);
       } catch (requestError) {
         observer?.disconnect();
+        changes.cancel();
         // Stop here: without this the panel's own "Translating…" text change
         // would queue another request right after a failure.
         pending = false;
@@ -272,10 +280,7 @@ export default function SiteTranslator() {
       }
     }
 
-    observer = new MutationObserver(() => {
-      pending = true;
-      translateMissingNodes();
-    });
+    observer = new MutationObserver(() => changes.schedule());
     observer.observe(document.body, {
       childList: true,
       subtree: true,
@@ -290,6 +295,7 @@ export default function SiteTranslator() {
       controller?.abort();
       window.clearTimeout(timeoutId);
       observer.disconnect();
+      changes.cancel();
     };
   }, [language, signedOut, location.pathname, location.search, location.hash, retryCount]);
 
